@@ -9,7 +9,7 @@ from app.main import app
 from app.schemas.module2 import RubricDraftRequest
 from app.services.rubric_agent import create_rubric_draft
 from app.services.rubric_draft import RubricCandidate
-from app.services.rubric_validation import check_rubric_source, parse_rubric_questions
+from app.services.rubric_validation import check_rubric_source, check_source_consistency, parse_rubric_questions
 
 
 def draft():
@@ -32,6 +32,16 @@ def draft():
 
 
 class RubricValidationTests(unittest.TestCase):
+    def test_source_check_allows_optional_questions_and_nested_subparts(self):
+        check_source_consistency(
+            "Answer any one question.\nTotal marks: 4\n"
+            "Q1. Encapsulation [4 marks]\n"
+            "(a) Define encapsulation. [2 marks]\n"
+            "(a)(i) State what is bundled. [2 marks]\n"
+            "(b) Explain one benefit. [2 marks]\n"
+            "Q2. Inheritance [4 marks]"
+        )
+
     def test_total_and_excerpt_are_checked_against_the_source(self):
         questions = parse_rubric_questions(json.dumps(draft()))
         with self.assertRaisesRegex(ValueError, "total 2 marks but the paper states 4"):
@@ -113,6 +123,39 @@ class RubricValidationTests(unittest.TestCase):
 
 
 class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
+    async def test_invalid_uploaded_scheme_returns_all_source_errors_without_drafting(self):
+        source = (
+            "Marking scheme | Total marks: 25\n"
+            "Q1. Encapsulation [10 marks]\n"
+            "Q1(a) Define encapsulation. [4 marks]\n"
+            "Q1(b) Explain a benefit. [4 marks]\n"
+            "Q2. Inheritance [4 marks]\n"
+            "Q2. Polymorphism [4 marks]\n"
+            "Q4. Abstraction [6 marks]"
+        )
+        path = "/api/v1/module2/rubric/draft-from-script"
+        requests = [
+            {"text": source},
+            {"pages": [{"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIQ=="}]},
+        ]
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            with (
+                patch("app.main.review_configured", return_value=False),
+                patch("app.services.rubric_agent.read_rubric_source", return_value=(source, "gemini-ocr")) as ocr,
+                patch("app.services.rubric_agent.generate_rubric_candidate") as generator,
+            ):
+                for payload in requests:
+                    with self.subTest(payload=payload):
+                        response = await client.post(path, json=payload)
+                        self.assertEqual(response.status_code, 422, response.text)
+                        detail = response.json()["detail"]
+                        self.assertIn("Duplicate question number Q2", detail)
+                        self.assertIn("Source numbering skips Q3", detail)
+                        self.assertIn("Q1 sub-parts sum to 8 marks but Q1 is worth 10", detail)
+                        self.assertIn("Listed questions total 24 marks but the paper states 25", detail)
+                ocr.assert_awaited_once()
+                generator.assert_not_called()
+
     async def test_long_numbered_paper_fans_out_and_merges_in_source_order(self):
         source = "Total 4 marks\nQ1. Define encapsulation. (2 marks)\nBundles data and methods.\nQ2. Define encapsulation. (2 marks)\nBundles data and methods."
 

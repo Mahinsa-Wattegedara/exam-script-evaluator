@@ -1,6 +1,7 @@
 import json
 import re
 import unicodedata
+from collections import Counter
 from decimal import Decimal
 
 from pydantic import ValidationError
@@ -10,9 +11,14 @@ from app.schemas.module2 import DraftQuestion, RubricQualityWarning
 
 NUMBER = r"[0-9]+(?:\.[0-9]+)?"
 QUESTION_HEADING = re.compile(r"^[ \t]*(?:question[ \t]+|q[ \t]*)([1-9][0-9]*)[ \t]*[.:|–—-][ \t]+(?!\([a-z]\))(.+)$", re.I | re.M)
+SUBQUESTION_HEADING = re.compile(
+    r"^[ \t]*(?:(?:question[ \t]+|q[ \t]*)([1-9][0-9]*)[ \t]*)?"
+    r"\(([a-z])\)[ \t]*[:.]?[ \t]+(?!\([ivx]+\))(.+)$",
+    re.I | re.M,
+)
 PAPER_TOTAL = re.compile(
-    rf"^[ \t]*(?:(?:(?:paper|exam(?:ination)?|assessment|overall|grand)[ \t]+)?total(?:[ \t]+marks)?|maximum[ \t]+marks)"
-    rf"(?:[ \t]*[:=][ \t]*|[ \t]+)({NUMBER})(?:[ \t]*marks?)?[ \t]*$", re.I | re.M,
+    rf"(?:^|(?<=\|))[ \t]*(?:(?:(?:paper|exam(?:ination)?|assessment|overall|grand)[ \t]+)?total(?:[ \t]+marks)?|maximum[ \t]+marks)"
+    rf"(?:[ \t]*[:=][ \t]*|[ \t]+)({NUMBER})(?:[ \t]*marks?)?[ \t]*\r?$", re.I | re.M,
 )
 HEADING_MARKS = re.compile(rf"(?:\(({NUMBER})\s*(?:marks?|m)\)|\[({NUMBER})(?:\s*marks?)?\])\s*$", re.I)
 MARK_VALUE = re.compile(rf"\s*[\[(]?\s*({NUMBER})\s*(?:marks?|m)?\s*[\])]?\s*", re.I)
@@ -51,7 +57,7 @@ def normalize_draft_fields(item: dict) -> dict:
 
 
 class InsufficientRubricSource(ValueError):
-    """The document lacks the marks or evidence needed for a complete draft."""
+    """The document has missing or inconsistent information needed for a draft."""
 
 
 def decode_rubric_questions(content: str) -> list[DraftQuestion]:
@@ -117,10 +123,7 @@ def parse_rubric_questions(content: str) -> list[DraftQuestion]:
 
 
 def source_question_headings(transcript: str) -> list[re.Match[str]]:
-    headings = list(QUESTION_HEADING.finditer(transcript))
-    if len(headings) != len({heading[1] for heading in headings}):
-        return []
-    return headings
+    return list(QUESTION_HEADING.finditer(transcript))
 
 
 def stated_paper_total(transcript: str) -> Decimal | None:
@@ -131,8 +134,55 @@ def stated_paper_total(transcript: str) -> Decimal | None:
 
 
 def heading_marks(heading: re.Match[str]) -> Decimal | None:
-    match = HEADING_MARKS.search(heading[2])
+    return trailing_marks(heading[2])
+
+
+def trailing_marks(text: str) -> Decimal | None:
+    match = HEADING_MARKS.search(text)
     return Decimal(match[1] or match[2]) if match else None
+
+
+def check_source_consistency(transcript: str) -> None:
+    """Check explicit source labels and marks before a model can rewrite them."""
+    headings = source_question_headings(transcript)
+    counts = Counter(int(heading[1]) for heading in headings)
+    issues = []
+    for number, count in counts.items():
+        if count > 1:
+            issues.append(f"Duplicate question number Q{number} appears {count} times in the source.")
+    numbers = sorted(counts)
+    for left, right in zip(numbers, numbers[1:]):
+        if right - left == 2:
+            issues.append(f"Source numbering skips Q{left + 1} between Q{left} and Q{right}.")
+        elif right - left > 2:
+            issues.append(f"Source numbering skips Q{left + 1} through Q{right - 1} between Q{left} and Q{right}.")
+
+    marks = [heading_marks(heading) for heading in headings]
+    ends = [heading.start() for heading in headings[1:]] + [len(transcript)]
+    for heading, maximum, end in zip(headings, marks, ends):
+        if maximum is None:
+            continue
+        section = transcript[heading.end():end]
+        if OPTIONAL_QUESTIONS.search(section):
+            continue
+        parts = [part for part in SUBQUESTION_HEADING.finditer(section) if part[1] in (None, heading[1])]
+        if len(parts) < 2 or len({part[2].lower() for part in parts}) != len(parts):
+            continue
+        allocations = [trailing_marks(part[3]) for part in parts]
+        if all(mark is not None for mark in allocations):
+            part_total = sum(mark for mark in allocations if mark is not None)
+            if part_total != maximum:
+                issues.append(f"Q{heading[1]} sub-parts sum to {part_total:g} marks but Q{heading[1]} is worth {maximum:g} in the source.")
+
+    paper_total = stated_paper_total(transcript)
+    if paper_total is not None and marks and all(mark is not None for mark in marks):
+        heading_total = sum(mark for mark in marks if mark is not None)
+        if heading_total != paper_total:
+            issues.append(f"Listed questions total {heading_total:g} marks but the paper states {paper_total:g} marks.")
+    if issues:
+        raise InsufficientRubricSource(
+            "\n".join(["Correct the marking scheme before generating a rubric.", *issues])
+        )
 
 
 def normalized_source_text(value: str) -> str:
