@@ -78,6 +78,7 @@ function RubricContent() {
   const [showImport, setShowImport] = useState(() => rubrics.length === 0);
   const [schemeText, setSchemeText] = useState("");
   const [importError, setImportError] = useState("");
+  const [importErrorMessage, ...importIssues] = importError.trim().split(/\r?\n/).filter(Boolean);
   const [readingScheme, setReadingScheme] = useState(false);
   const [schemeFiles, setSchemeFiles] = useState<File[]>([]);
   const [generationStage, setGenerationStage] = useState<"preparing" | "drafting" | null>(null);
@@ -440,6 +441,7 @@ function RubricContent() {
     if (importBlocked) { setImportError("This assessment has student scripts or approved rubrics. Import is blocked to protect them."); return; }
     setGenerationStage("preparing");
     setImportError("");
+    setValidationMsg(null);
     try {
       let pages: { pageNumber: number; mimeType: string; base64Data: string }[] = [];
       if (hasImagePages) {
@@ -800,7 +802,22 @@ function RubricContent() {
             </div>
           </div>
           {!importBlocked && <div className="border-t border-slate-100 px-5 py-4">
-            {importError && <p className="mb-3 text-sm text-rose-700" role="alert">{importError}</p>}
+            {importErrorMessage && <div className="mb-4">
+              <Alert
+                tone="red"
+                title={importIssues.length ? `Marking scheme needs review · ${importIssues.length} ${importIssues.length === 1 ? "issue" : "issues"}` : "Couldn’t import the marking scheme"}
+              >
+                <p>{importErrorMessage}</p>
+                {importIssues.length > 0 && <>
+                  <ul className="my-3 list-disc space-y-1.5 pl-5 leading-5">
+                    {importIssues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}
+                  </ul>
+                  <p>{needsOcr
+                    ? "Upload a corrected file, then try again."
+                    : "Edit the source text above or upload a corrected file, then try again."}</p>
+                </>}
+              </Alert>
+            </div>}
             {generationStage && <p className="mb-3 flex items-center gap-2 text-sm text-indigo-800" role="status">
               <span aria-hidden="true" className="size-4 shrink-0 motion-safe:animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-700" />
               {generationStage === "preparing" ? "Preparing the source…" : needsOcr ? "The agent is reading the pages and checking the draft. Scans can take a few minutes." : "The agent is drafting questions and checking marks against the source."}
