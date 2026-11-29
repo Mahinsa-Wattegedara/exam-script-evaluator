@@ -19,11 +19,13 @@ from app.schemas.auth import (
     SessionVerifyRequestSchema,
     SessionVerifyResponseSchema,
 )
+from app.schemas.agent_demo import AgentDemoRequest, AgentDemoResponse
 from app.schemas.module1 import (
     StructuredOcrRequest,
     StructuredOcrResponse,
 )
 from app.services.crypto_service import verify_session_jwt
+from app.services.agent_demo import simulate_agent_evaluation
 from app.services.supabase_auth import authenticate_with_supabase, register_user_in_supabase
 
 # Load environment variables from backend/.env or frontend/.env
@@ -57,6 +59,14 @@ async def health_check() -> dict[str, str]:
         "fastapi_version": "0.162.0",
         "module": "Module 1 - Script Intake and Answer Evidence",
     }
+
+
+@app.post(
+    "/api/v1/admin/agent-demo/simulations",
+    response_model=AgentDemoResponse,
+)
+async def run_agent_demo(payload: AgentDemoRequest) -> AgentDemoResponse:
+    return simulate_agent_evaluation(payload)
 
 
 @app.post("/api/v1/module1/ocr/structured", response_model=StructuredOcrResponse)
