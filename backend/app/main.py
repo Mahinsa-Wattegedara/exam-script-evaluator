@@ -155,8 +155,8 @@ async def run_agent_demo(payload: AgentDemoRequest) -> AgentDemoResponse:
 
 @app.post("/api/v1/module1/ocr/structured", response_model=StructuredOcrResponse)
 async def extract_structured_endpoint(payload: StructuredOcrRequest) -> StructuredOcrResponse:
+    from app.services.ocr_providers import resolve_default_ocr_model_name
     from app.services.structured_extractor import (
-        _resolve_gemini_model,
         extract_structured_from_pages,
         extract_structured_from_regions,
     )
@@ -169,7 +169,7 @@ async def extract_structured_endpoint(payload: StructuredOcrRequest) -> Structur
         else:
             return StructuredOcrResponse(
                 ok=False,
-                model=_resolve_gemini_model(),
+                model=resolve_default_ocr_model_name(),
                 results=[],
                 error="Either pages or regions must be provided.",
             )
@@ -181,7 +181,7 @@ async def extract_structured_endpoint(payload: StructuredOcrRequest) -> Structur
     except Exception as exc:
         return StructuredOcrResponse(
             ok=False,
-            model=_resolve_gemini_model(),
+            model=resolve_default_ocr_model_name(),
             results=[],
             error=str(exc),
         )
