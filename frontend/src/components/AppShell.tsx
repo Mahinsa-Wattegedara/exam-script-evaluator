@@ -8,7 +8,8 @@ import { Alert, Button } from "@/components/ui";
 import { useStore } from "@/lib/store";
 
 const TEACHER_NAV = [
-  { href: "/", label: "Overview", icon: "M3 12l9-8 9 8M5 10v10h14V10" },
+  { href: "/", label: "Dashboard", icon: "M3 12l9-8 9 8M5 10v10h14V10" },
+  { href: "/assessments", label: "Assessments", icon: "M3 4h8v7H3zM13 4h8v7h-8zM3 13h8v7H3zM13 13h8v7h-8z" },
   { href: "/upload", label: "Upload", icon: "M12 16V4m0 0l-4 4m4-4l4 4M4 20h16" },
   { href: "/scripts", label: "Scripts", icon: "M7 3h7l5 5v13H7zM14 3v5h5" },
   { href: "/rubric", label: "Marking scheme", icon: "M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" },
@@ -460,7 +461,6 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   const isAdmin = user.role === "ADMIN";
   const isMarkingScheme = path === "/rubric";
   const activeTab = searchParams.get("tab") || "dashboard";
-  const pendingReviews = state.answers.filter((a) => a.routingStatus === "NEEDS_REVIEW").length;
   const studentRequestsCount = user.studentId
     ? state.reviewRequests.filter((r) => r.studentId === user.studentId).length
     : 0;
@@ -479,7 +479,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         : "DS";
 
   // Explicit teacher-only routes. Students and admins accessing these see the restricted banner.
-  const TEACHER_ONLY_ROUTES = ["/upload", "/scripts", "/rubric", "/review", "/contract"];
+  const TEACHER_ONLY_ROUTES = ["/assessments", "/upload", "/scripts", "/rubric", "/review", "/contract"];
   const blockedFromTeacherRoute =
     !isTeacher && TEACHER_ONLY_ROUTES.some((r) => path === r || path.startsWith(`${r}/`));
 
@@ -550,11 +550,6 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                   >
                     <Icon d={n.icon} />
                     <span className="flex-1">{n.label}</span>
-                    {n.href === "/review" && pendingReviews > 0 && (
-                      <span className="rounded-full bg-amber-400/90 px-2 py-0.5 text-[10px] font-bold text-slate-900">
-                        {pendingReviews}
-                      </span>
-                    )}
                   </Link>
                 );
               })
@@ -604,6 +599,49 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                     ? "Runtime settings"
                     : "Overview"}
               </span>
+            </nav>
+          ) : isTeacher ? (
+            <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs sm:text-sm font-medium">
+              {path === "/" ? (
+                <span className="font-semibold text-[#111827]">Dashboard</span>
+              ) : (
+                <>
+                  <Link href="/" className="text-[#4b5563] hover:text-[#4338ca] transition font-semibold">
+                    Dashboard
+                  </Link>
+                  <span className="text-slate-300">›</span>
+                  {path.startsWith("/scripts/") ? (
+                    <>
+                      <Link
+                        href="/scripts"
+                        className="text-[#4b5563] hover:text-[#4338ca] transition"
+                      >
+                        Scripts
+                      </Link>
+                      <span className="text-slate-300">›</span>
+                      <span className="font-semibold text-[#111827]">
+                        {state.scripts.find((script) => script.id === path.split("/")[2])?.pseudonymousCode || "Workspace"}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="font-semibold text-[#111827]">
+                      {path === "/assessments"
+                        ? "Assessments"
+                        : path === "/upload"
+                          ? "Upload scripts"
+                          : path === "/scripts"
+                            ? "Scripts queue"
+                            : path === "/rubric"
+                              ? "Marking scheme"
+                              : path === "/review"
+                                ? "Review queue"
+                                : path === "/contract"
+                                  ? "Export contract"
+                                  : "Teacher workspace"}
+                    </span>
+                  )}
+                </>
+              )}
             </nav>
           ) : (
             <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs sm:text-sm font-medium">
