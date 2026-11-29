@@ -52,7 +52,7 @@ function PendingReviewRow({
 export default function Overview() {
   const { state, user, actions } = useStore();
   const [activeTab, setActiveTab] = useState<"ALL" | "ACTIVE" | "RELEASED">("ALL");
-  const [schemeOpen, setSchemeOpen] = useState(true);
+  const [schemeOpen, setSchemeOpen] = useState(false);
   const [releaseStudentId, setReleaseStudentId] = useState("245001K");
   const [newReleasedMark, setNewReleasedMark] = useState("");
   const [criterionStatus, setCriterionStatus] = useState<
@@ -333,7 +333,7 @@ export default function Overview() {
     <div className="space-y-6 pb-12">
       {/* Page Header (Figma 121:2305) */}
       <div className="space-y-2">
-        <div className="flex flex-col gap-4 2xl:flex-row 2xl:items-center 2xl:justify-between">
+        <div className="flex flex-col gap-4">
           <div className="shrink-0">
             <h1 className="font-heading text-3xl font-bold tracking-tight text-[color:var(--x-ink,#111827)]">
               Assessments
@@ -343,7 +343,7 @@ export default function Overview() {
             </p>
           </div>
           <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-3 md:gap-4">
+          <div className="teacher-action-band flex flex-wrap items-center gap-3 md:gap-4">
             <div className="flex w-full min-w-0 items-center gap-3 sm:w-auto">
               <label className="flex min-w-0 flex-1 items-center gap-2 text-sm text-[color:var(--x-secondary,#4b5563)] sm:flex-none">
                 <span className="font-medium whitespace-nowrap">Student id</span>
@@ -558,24 +558,18 @@ export default function Overview() {
           <div className="font-heading text-lg font-semibold text-[color:var(--x-ink,#111827)]">
             Progress
           </div>
-          {/* Dual Evaluator Motif */}
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[color:var(--x-Atint,#dbeafe)] px-3 py-1 text-xs font-semibold text-[color:var(--x-ink,#111827)]">
-              <span className="size-2 rounded-full bg-blue-500" />
-              Evaluator A
-            </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[color:var(--x-Btint,#ffedd5)] px-3 py-1 text-xs font-semibold text-[color:var(--x-ink,#111827)]">
-              <span className="size-2 rounded-full bg-orange-500" />
-              Evaluator B
-            </span>
-          </div>
         </div>
 
         {/* Dynamic Pipeline Steps */}
-        <div className="grid grid-cols-2 gap-4 pt-6 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="teacher-progress grid grid-cols-2 gap-4 pt-6 sm:grid-cols-3 lg:grid-cols-6">
           {pipelineSteps.map((st) => {
+            const progressStatus = st.isCompleted
+              ? "teacher-step-completed"
+              : st.isActive
+                ? "teacher-step-current"
+                : "teacher-step-upcoming";
             return (
-              <Link key={st.name} href={st.href} className="group flex flex-col items-start gap-2">
+              <Link key={st.name} href={st.href} className={`teacher-progress-item ${progressStatus} group flex flex-col items-start gap-2`}>
                 <div
                   className={`flex size-10 items-center justify-center rounded-full transition group-hover:scale-105 ${
                     st.isCompleted

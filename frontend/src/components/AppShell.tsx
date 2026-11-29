@@ -58,6 +58,238 @@ const ADMIN_NAV = [
   },
 ];
 
+const TEACHER_THEME_CSS = `
+  [data-theme="teacher"] {
+    --t-deep: #072123;
+    --t-dark: #0A3033;
+    --t-accent: #1DE8B1;
+    --t-mint: #CCFFE3;
+    --t-light: #F6FCFF;
+    --t-ink: #072123;
+    --t-secondary: #3F5F61;
+    --t-muted: #5B7476;
+    --t-border: #D6E6E6;
+    --t-border-dark: rgba(204, 255, 227, 0.15);
+    --t-accent-hover: #17C896;
+    --t-accent-text: #0B7A5E;
+    --x-ink: var(--t-ink);
+    --x-secondary: var(--t-secondary);
+    --x-border: var(--t-border);
+    --x-bg: var(--t-light);
+    --x-primary50: var(--t-mint);
+    --x-primary100: var(--t-mint);
+    --x-primary600: var(--t-accent);
+    --x-primary700: var(--t-accent-text);
+    --x-Teacher: var(--t-accent-text);
+    color: var(--t-ink);
+    background: var(--t-light);
+  }
+
+  [data-theme="teacher"] .teacher-sidebar {
+    background: linear-gradient(180deg, var(--t-dark), var(--t-deep));
+    color: var(--t-light);
+    box-shadow: 0 12px 32px rgba(7, 33, 35, 0.16);
+  }
+  [data-theme="teacher"] .teacher-profile {
+    border-color: var(--t-border-dark);
+    background: rgba(7, 33, 35, 0.18);
+  }
+  [data-theme="teacher"] .teacher-course {
+    border: 1px solid var(--t-border-dark);
+    background: var(--t-deep);
+  }
+  [data-theme="teacher"] .teacher-nav-item {
+    color: var(--t-mint);
+  }
+  [data-theme="teacher"] .teacher-nav-item:hover {
+    background: rgba(204, 255, 227, 0.12);
+    color: var(--t-light);
+  }
+  [data-theme="teacher"] .teacher-nav-active {
+    background: var(--t-accent);
+    color: var(--t-deep);
+    box-shadow: 0 4px 14px rgba(29, 232, 177, 0.2);
+  }
+  [data-theme="teacher"] .teacher-header {
+    border-color: var(--t-border);
+    background: var(--t-light);
+    color: var(--t-ink);
+    box-shadow: 0 1px 3px rgba(7, 33, 35, 0.04);
+  }
+  [data-theme="teacher"] .teacher-header nav a {
+    color: var(--t-accent-text);
+  }
+  [data-theme="teacher"] .teacher-header nav span {
+    color: var(--t-ink);
+  }
+  [data-theme="teacher"] .teacher-workspace-pill {
+    border-radius: 0.75rem;
+    background: var(--t-accent);
+    color: var(--t-deep);
+  }
+  [data-theme="teacher"] .teacher-search {
+    border-color: var(--t-border);
+    background: #EFF7F7;
+    color: var(--t-ink);
+  }
+  [data-theme="teacher"] .teacher-search::placeholder {
+    color: var(--t-muted);
+  }
+  [data-theme="teacher"] .teacher-notifications {
+    border-color: var(--t-border);
+    color: var(--t-accent-text);
+  }
+  [data-theme="teacher"] .teacher-notifications[aria-expanded="true"] {
+    border-color: var(--t-accent-text);
+    background: var(--t-mint);
+    color: var(--t-accent-text);
+  }
+  [data-theme="teacher"] .teacher-notification-dot {
+    background: var(--t-accent-text);
+  }
+  [data-theme="teacher"] .teacher-signout {
+    border-radius: 0.65rem;
+    border-color: var(--t-border);
+    color: var(--t-ink);
+  }
+  [data-theme="teacher"] .teacher-header [class*="text-[#4338ca]"] {
+    color: var(--t-accent-text);
+  }
+  [data-theme="teacher"] .teacher-header [class*="bg-indigo-100"] {
+    background: var(--t-mint);
+  }
+  [data-theme="teacher"] .teacher-action-band {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.75rem;
+    border: 1px solid var(--t-border-dark);
+    border-radius: 1rem;
+    padding: 1rem 1.1rem;
+    background: var(--t-dark);
+    color: var(--t-mint);
+    clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  }
+  [data-theme="teacher"] .teacher-action-band label {
+    color: var(--t-mint);
+  }
+  [data-theme="teacher"] .teacher-action-band label > span {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.7rem;
+  }
+  [data-theme="teacher"] .teacher-action-band input {
+    border-color: var(--t-border-dark);
+    background: var(--t-deep);
+    color: var(--t-light);
+  }
+  [data-theme="teacher"] .teacher-action-band button:not([class*="--x-primary600"]),
+  [data-theme="teacher"] .teacher-action-band a:not([class*="--x-primary600"]) {
+    border: 1px solid var(--t-border-dark);
+    background: rgba(204, 255, 227, 0.12);
+    color: var(--t-mint);
+  }
+  [data-theme="teacher"] main section.rounded-xl.border,
+  [data-theme="teacher"] main [class*="rounded-2xl"][class*="border"][class*="bg-white"] {
+    border-color: var(--t-border);
+    border-radius: 1.125rem;
+    background-color: #FFFFFF;
+    box-shadow: 0 8px 24px rgba(7, 48, 51, 0.07);
+  }
+  [data-theme="teacher"] main [class*="bg-indigo-50"],
+  [data-theme="teacher"] main [class*="bg-indigo-100"],
+  [data-theme="teacher"] main [class*="bg-indigo-200"] {
+    background-color: var(--t-mint);
+  }
+  [data-theme="teacher"] main [class*="text-indigo-600"],
+  [data-theme="teacher"] main [class*="text-indigo-500"],
+  [data-theme="teacher"] main [class*="text-indigo-700"],
+  [data-theme="teacher"] main [class*="text-indigo-800"] {
+    color: var(--t-accent-text);
+  }
+  [data-theme="teacher"] main [class*="text-indigo-900"],
+  [data-theme="teacher"] main [class*="text-indigo-950"] {
+    color: var(--t-ink);
+  }
+  [data-theme="teacher"] main [class*="border-indigo-"] {
+    border-color: var(--t-border);
+  }
+  [data-theme="teacher"] main .bg-indigo-600,
+  [data-theme="teacher"] main button[class*="bg-[color:var(--x-primary600"],
+  [data-theme="teacher"] main a[class*="bg-[color:var(--x-primary600"] {
+    background-color: var(--t-accent);
+    color: var(--t-deep);
+  }
+  [data-theme="teacher"] main .hover\\:bg-indigo-700:hover {
+    background-color: var(--t-accent-hover);
+    color: var(--t-deep);
+  }
+  [data-theme="teacher"] main [class*="text-slate-900"],
+  [data-theme="teacher"] main [class*="text-slate-800"] {
+    color: var(--t-ink);
+  }
+  [data-theme="teacher"] main [class*="text-slate-700"],
+  [data-theme="teacher"] main [class*="text-slate-600"] {
+    color: var(--t-secondary);
+  }
+  [data-theme="teacher"] main [class*="text-slate-500"],
+  [data-theme="teacher"] main [class*="text-slate-400"] {
+    color: var(--t-muted);
+  }
+  [data-theme="teacher"] main [class*="border-slate-"] {
+    border-color: var(--t-border);
+  }
+  [data-theme="teacher"] main [class*="bg-slate-50"],
+  [data-theme="teacher"] main [class*="bg-slate-100"] {
+    background-color: #EFF7F7;
+  }
+  [data-theme="teacher"] main .teacher-step-completed > div:first-child {
+    background: var(--t-mint);
+    color: var(--t-deep);
+  }
+  [data-theme="teacher"] main .teacher-step-current > div:first-child {
+    background: var(--t-accent);
+    color: var(--t-deep);
+    box-shadow: 0 0 0 2px var(--t-accent-text), 0 0 0 4px var(--t-light);
+  }
+  [data-theme="teacher"] main .teacher-step-current > span {
+    color: var(--t-accent-text);
+    font-weight: 600;
+  }
+  [data-theme="teacher"] main :is(input, textarea, select):focus {
+    border-color: var(--t-accent-text);
+    box-shadow: 0 0 0 3px rgba(29, 232, 177, 0.28);
+  }
+  [data-theme="teacher"] main :is(input, textarea, select, button, a):focus-visible {
+    outline: 2px solid var(--t-accent-text);
+    outline-offset: 2px;
+  }
+  @media (min-width: 1024px) {
+    [data-theme="teacher"] .teacher-progress-item {
+      position: relative;
+    }
+    [data-theme="teacher"] .teacher-progress-item:not(:last-child)::after {
+      position: absolute;
+      top: 20px;
+      left: calc(50% + 20px);
+      z-index: 0;
+      width: calc(100% - 24px);
+      height: 2px;
+      background: var(--t-border);
+      content: "";
+    }
+    [data-theme="teacher"] .teacher-progress-item.teacher-step-completed::after {
+      background: var(--t-dark);
+    }
+    [data-theme="teacher"] .teacher-progress-item.teacher-step-current::after {
+      background: var(--t-accent);
+    }
+    [data-theme="teacher"] .teacher-progress-item > div:first-child {
+      position: relative;
+      z-index: 1;
+    }
+  }
+`;
+
 function Icon({ d }: { d: string }) {
   return (
     <svg viewBox="0 0 24 24" className="size-4 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
@@ -252,9 +484,10 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
     !isTeacher && TEACHER_ONLY_ROUTES.some((r) => path === r || path.startsWith(`${r}/`));
 
   return (
-    <div className="flex min-h-screen bg-[#f5f6fa]">
+    <div data-theme={isTeacher ? "teacher" : undefined} className={`flex min-h-screen ${isTeacher ? "bg-[var(--t-light)]" : "bg-[#f5f6fa]"}`}>
+      {isTeacher && <style>{TEACHER_THEME_CSS}</style>}
       {/* FIGMA XEYNERGY SIDEBAR */}
-      <aside className={`sticky top-0 flex h-screen w-[264px] shrink-0 flex-col bg-gradient-to-b from-[#14123b] via-[#14123b] to-[#2e298f] text-white z-30 shadow-lg ${isMarkingScheme ? "max-md:hidden" : ""}`}>
+      <aside className={`sticky top-0 flex h-screen ${isTeacher ? "w-[240px] teacher-sidebar" : "w-[264px] bg-gradient-to-b from-[#14123b] via-[#14123b] to-[#2e298f]"} shrink-0 flex-col text-white z-30 shadow-lg ${isMarkingScheme ? "max-md:hidden" : ""}`}>
         {/* Top Brand & User Card Section */}
         <div className="flex flex-col items-center gap-3 p-5 pb-3">
           {/* Brand Logo */}
@@ -269,8 +502,8 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           </div>
 
           {/* User Card */}
-          <div className="flex w-full flex-col items-center gap-2 rounded-2xl bg-white/5 p-3.5 border border-white/10 backdrop-blur-xs">
-            <div className="relative size-11 overflow-hidden rounded-full ring-2 ring-indigo-400/50 shrink-0">
+          <div className={`flex w-full flex-col items-center gap-2 rounded-2xl p-3.5 border backdrop-blur-xs ${isTeacher ? "teacher-profile" : "bg-white/5 border-white/10"}`}>
+            <div className={`relative size-11 overflow-hidden rounded-full ring-2 ${isTeacher ? "ring-emerald-300/50" : "ring-indigo-400/50"} shrink-0`}>
               <img
                 src={isTeacher ? "/student-avatar.png" : "/student-avatar.png"}
                 alt={user.displayName}
@@ -284,7 +517,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
               <div className="text-sm font-semibold text-white leading-tight">
                 {user.displayName || (isTeacher ? "Dr. S. Silva" : isAdmin ? "Demo Admin1" : "Demo Student1")}
               </div>
-              <div className="mt-0.5 text-[10px] font-bold tracking-wider text-indigo-300 uppercase">
+              <div className={`mt-0.5 text-[10px] font-bold tracking-wider uppercase ${isTeacher ? "text-emerald-100" : "text-indigo-300"}`}>
                 {isAdmin ? "ADMINISTRATOR" : user.role}
               </div>
             </div>
@@ -293,10 +526,10 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
 
         {/* Course Chip */}
         <div className="px-4 py-2">
-          <div className="rounded-xl bg-[#3730a3] p-3 text-center text-xs text-white shadow-xs leading-snug">
+          <div className={`rounded-xl p-3 text-center text-xs text-white shadow-xs leading-snug ${isTeacher ? "teacher-course" : "bg-[#3730a3]"}`}>
             <div className="font-semibold text-white">Object Oriented Programming</div>
-            <div className="text-indigo-200">Level 2 Semester 1</div>
-            <div className="text-indigo-300 text-[11px]">2026</div>
+            <div className={isTeacher ? "text-emerald-100" : "text-indigo-200"}>Level 2 Semester 1</div>
+            <div className={`text-[11px] ${isTeacher ? "text-emerald-100/80" : "text-indigo-300"}`}>2026</div>
           </div>
         </div>
 
@@ -311,8 +544,8 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                     href={n.href}
                     className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs font-semibold transition ${
                       active
-                        ? "bg-[#4338ca] text-white shadow-xs"
-                        : "text-white/80 hover:bg-white/10 hover:text-white"
+                        ? isTeacher ? "teacher-nav-active" : "bg-[#4338ca] text-white shadow-xs"
+                        : isTeacher ? "teacher-nav-item" : "text-white/80 hover:bg-white/10 hover:text-white"
                     }`}
                   >
                     <Icon d={n.icon} />
@@ -353,7 +586,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
       {/* MAIN CONTAINER */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* FIGMA XEYNERGY TOP BAR */}
-        <header className={`sticky top-0 z-20 flex h-18 lg:h-20 items-center justify-between border-b border-[#e4e7ef] bg-white px-8 shadow-2xs ${isMarkingScheme ? "max-md:gap-2 max-md:px-4" : ""}`}>
+        <header className={`sticky top-0 z-20 flex h-18 lg:h-20 items-center justify-between border-b px-8 shadow-2xs ${isTeacher ? "teacher-header" : "border-[#e4e7ef] bg-white"} ${isMarkingScheme ? "max-md:gap-2 max-md:px-4" : ""}`}>
           {/* Dynamic Breadcrumbs */}
           {isAdmin ? (
             <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs sm:text-sm font-medium">
@@ -421,7 +654,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
               <input
                 type="text"
                 placeholder="Search..."
-                className="h-10 w-56 lg:w-72 rounded-xl border border-[#e4e7ef] bg-[#f5f6fa] pl-9 pr-3 text-xs text-slate-800 placeholder:text-[#6b7280] focus:border-indigo-500 focus:bg-white focus:outline-none transition"
+                className={`h-10 w-56 lg:w-72 rounded-xl border pl-9 pr-3 text-xs placeholder:text-[#6b7280] focus:bg-white focus:outline-none transition ${isTeacher ? "teacher-search" : "border-[#e4e7ef] bg-[#f5f6fa] text-slate-800"}`}
               />
               <svg className="absolute left-3 size-4 text-slate-400 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -435,7 +668,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                 aria-label="Notifications"
                 aria-expanded={notifOpen}
                 onClick={() => setNotifOpen((o) => !o)}
-                className={`relative flex size-10 items-center justify-center rounded-xl border transition cursor-pointer ${
+                className={`relative flex size-10 items-center justify-center rounded-xl border transition cursor-pointer ${isTeacher ? "teacher-notifications" : ""} ${
                   notifOpen
                     ? "border-[#4338ca] bg-indigo-50 text-[#4338ca]"
                     : "border-[#e4e7ef] bg-white text-slate-500 hover:bg-slate-50"
@@ -446,7 +679,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
                 </svg>
                 {hasUnread && (
-                  <span className="absolute right-2 top-2 size-2 rounded-full bg-[#4338ca] ring-2 ring-white" />
+                  <span className={`absolute right-2 top-2 size-2 rounded-full ring-2 ring-white ${isTeacher ? "teacher-notification-dot" : "bg-[#4338ca]"}`} />
                 )}
               </button>
 
@@ -507,7 +740,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
             </div>
 
             {/* Role Label */}
-            <span className={`rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-[#4338ca] ${isMarkingScheme ? "max-md:hidden" : ""}`}>
+            <span className={`px-3 py-1.5 text-xs font-semibold ${isTeacher ? "teacher-workspace-pill" : "rounded-lg bg-indigo-50 text-[#4338ca]"} ${isMarkingScheme ? "max-md:hidden" : ""}`}>
               {isTeacher ? "Teacher workspace" : isAdmin ? "Administrator workspace" : "Student workspace"}
             </span>
 
@@ -518,7 +751,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                 logout();
                 router.push("/");
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#e4e7ef] bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 transition"
+              className={`inline-flex items-center gap-1.5 rounded-xl border bg-white px-3.5 py-1.5 text-xs font-semibold shadow-2xs hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 transition ${isTeacher ? "teacher-signout" : "border-[#e4e7ef] text-slate-700"}`}
               title="Sign out of ScriptX"
             >
               <svg viewBox="0 0 24 24" className="size-4 shrink-0 text-slate-500 group-hover:text-rose-600" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">

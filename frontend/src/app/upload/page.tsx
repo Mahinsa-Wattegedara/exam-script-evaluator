@@ -225,7 +225,7 @@ export default function UploadPage() {
         >
           <div className="flex items-center gap-5">
             <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-[color:var(--x-primary100,#e0e3ff)] text-[color:var(--x-primary700,#3730a3)]">
-              <svg viewBox="0 0 24 24" className="size-7" fill="none" stroke="currentColor" strokeWidth={2}>
+              <svg viewBox="0 0 24 24" className="size-7 text-[color:var(--t-dark)]" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </div>
@@ -244,7 +244,7 @@ export default function UploadPage() {
               onClick={() => input.current?.click()}
               className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-[color:var(--x-border,#e4e7ef)] bg-white px-5 text-sm font-semibold text-[color:var(--x-primary700,#3730a3)] shadow-sm hover:bg-slate-50 transition"
             >
-              <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={2}>
+              <svg viewBox="0 0 24 24" className="size-5 text-[color:var(--t-dark)]" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
               Browse files
