@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import React from "react";
+import { HeroDocsIllustration } from "./HeroDocsIllustration";
 
 interface LandingPageProps {
   onLogin: () => void;
@@ -74,7 +75,7 @@ export function LandingPage({ onLogin }: LandingPageProps) {
       <section className="bg-sidebar text-white pt-16 pb-24 px-6 lg:px-16 overflow-hidden relative">
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8 items-center">
           {/* Left Column: Copy */}
-          <div className="lg:col-span-7 flex flex-col items-start gap-6">
+          <div className="relative z-10 lg:col-span-7 flex flex-col items-start gap-6 max-w-2xl">
             <h1 className="text-4xl sm:text-5xl lg:text-[52px] font-bold tracking-tight leading-[1.15]">
               From handwritten{" "}
               <span className="text-mint underline decoration-primary underline-offset-8">
@@ -105,48 +106,10 @@ export function LandingPage({ onLogin }: LandingPageProps) {
             </div>
           </div>
 
-          {/* Right Column: Hero Visual (Flow Stepper Preview) */}
-          <div className="lg:col-span-5 flex justify-center">
-            <div className="w-full max-w-[500px] bg-white rounded-2xl p-6 shadow-2xl border border-border text-ink relative">
-              <div className="flex items-center justify-between border-b border-border pb-4 mb-5">
-                <div>
-                  <h3 className="text-base font-bold text-ink">Progress</h3>
-                  <p className="text-xs text-muted">Live dual-evaluation flow</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-role-evaluator-a-tint text-role-evaluator-a">
-                    <span className="size-2 rounded-full bg-role-evaluator-a"></span>
-                    Evaluator A
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-role-evaluator-b-tint text-role-evaluator-b">
-                    <span className="size-2 rounded-full bg-role-evaluator-b"></span>
-                    Evaluator B
-                  </span>
-                </div>
-              </div>
-
-              {/* Steps Mockup */}
-              <div className="grid grid-cols-3 gap-3 mb-6">
-                {[
-                  { name: "Scheme", status: "Approved", tone: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-                  { name: "Upload", status: "Extracted", tone: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-                  { name: "Transcripts", status: "Verified", tone: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-                  { name: "Marking", status: "Dual score", tone: "bg-role-evaluator-a-tint text-role-evaluator-a border-role-evaluator-a-tint" },
-                  { name: "Review", status: "Needs review", tone: "bg-amber-50 text-amber-800 border-amber-300 font-bold" },
-                  { name: "Release", status: "Ready", tone: "bg-bg text-secondary border-border" },
-                ].map((s, idx) => (
-                  <div key={idx} className={`p-2.5 rounded-xl border ${s.tone} flex flex-col gap-1`}>
-                    <span className="text-xs font-semibold">{s.name}</span>
-                    <span className="text-[11px] opacity-80">{s.status}</span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="p-3 bg-bg rounded-xl border border-border flex items-center justify-between text-xs text-secondary">
-                <span className="font-medium">Assessments flow · dual evaluators</span>
-                <span className="font-bold text-primary-text">6 Stages Active</span>
-              </div>
-            </div>
+          {/* Right Column: Decorative hero illustration */}
+          <div className="relative z-0 lg:col-span-5 flex justify-center lg:justify-end min-w-0">
+            <div className="hero-docs-glow pointer-events-none absolute inset-[-12%] rounded-full" />
+            <HeroDocsIllustration className="relative w-full max-w-md lg:max-w-[620px] lg:w-[clamp(500px,56vw,700px)] lg:-translate-x-[20%] lg:scale-[1.5] opacity-[0.35] drop-shadow-[0_24px_40px_rgba(0,0,0,0.35)]" />
           </div>
         </div>
       </section>

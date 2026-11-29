@@ -147,6 +147,65 @@ h6 {
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
 
+.hero-docs-glow {
+  background: radial-gradient(circle, rgb(29 232 177 / 16%), transparent 68%);
+}
+
+.hero-docs-art {
+  overflow: visible;
+}
+
+.hero-doc-sheet {
+  transform-box: fill-box;
+  transform-origin: center;
+  filter: drop-shadow(0 1px 0 rgb(7 33 35 / 35%));
+  animation-composition: add;
+}
+
+.hero-doc-float-1 {
+  animation: hero-doc-entry 700ms ease-out 100ms both, hero-doc-idle-1 8s ease-in-out 800ms infinite alternate;
+}
+
+.hero-doc-float-2 {
+  animation: hero-doc-entry 700ms ease-out 250ms both, hero-doc-idle-2 8.5s ease-in-out 800ms infinite alternate;
+}
+
+.hero-doc-float-3 {
+  animation: hero-doc-entry 700ms ease-out 400ms both, hero-doc-idle-3 7.5s ease-in-out 800ms infinite alternate;
+}
+
+@keyframes hero-doc-entry {
+  from { opacity: 0; transform: translateX(40px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes hero-doc-idle-1 {
+  from { transform: translateY(-6px) rotate(0.5deg); }
+  to { transform: translateY(6px) rotate(-0.5deg); }
+}
+
+@keyframes hero-doc-idle-2 {
+  from { transform: translateY(5px) rotate(-0.4deg); }
+  to { transform: translateY(-5px) rotate(0.4deg); }
+}
+
+@keyframes hero-doc-idle-3 {
+  from { transform: translateY(-4px) rotate(0.3deg); }
+  to { transform: translateY(4px) rotate(-0.3deg); }
+}
+
+@media (max-width: 1023px) {
+  .hero-docs-glow {
+    inset: -8%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-doc-sheet {
+    animation: none;
+  }
+}
+
 .teacher-sidebar {
   background: linear-gradient(180deg, var(--dark), var(--deep));
   color: var(--light);
