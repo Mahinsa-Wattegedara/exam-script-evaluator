@@ -481,7 +481,17 @@ export function ReviewQueueInner() {
                     Original handwritten script
                   </h2>
                   <p className="text-xs text-[color:var(--x-secondary,#4b5563)] mt-0.5">
-                    {targetImage ? `Page ${targetImage.pageNumber} · ${targetImage.fileName}` : "Handwritten scan"}
+                    {answerRegions.length > 1
+                      ? `Pages ${[
+                          ...new Set(
+                            answerRegions.map(
+                              (r) => currentScript?.images.find((x) => x.id === r.imageId)?.pageNumber ?? 1,
+                            ),
+                          ),
+                        ].join(" & ")} · ${answerRegions.length} regions joined`
+                      : targetImage
+                      ? `Page ${targetImage.pageNumber} · ${targetImage.fileName}`
+                      : "Handwritten scan"}
                   </p>
                 </div>
 
@@ -547,13 +557,33 @@ export function ReviewQueueInner() {
               <div className="mt-4 flex-1 min-h-0 overflow-auto rounded-xl border border-slate-200 bg-slate-900/5 p-3 flex flex-col items-center justify-start relative select-none">
                 {targetImage ? (
                   showFullPage || answerRegions.length === 0 ? (
-                    <div style={{ width: `${zoom * 100}%`, minWidth: "100%", transition: "width 0.15s ease-out" }}>
-                      <PageImage
-                        image={targetImage}
-                        highlight={answerRegions[0]?.bbox}
-                        className="shadow-sm rounded-lg overflow-hidden bg-white"
-                      />
-                    </div>
+                    answerRegions.length > 1 ? (
+                      <div className="space-y-4 w-full flex flex-col items-center">
+                        {answerRegions.map((r, i) => {
+                          const im = currentScript?.images.find((x) => x.id === r.imageId) || targetImage;
+                          return (
+                            <div
+                              key={r.id || i}
+                              style={{ width: `${zoom * 100}%`, minWidth: "100%", transition: "width 0.15s ease-out" }}
+                              className="rounded-lg shadow-sm border border-slate-200 overflow-hidden bg-white"
+                            >
+                              <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-600">
+                                Part {i + 1} of {answerRegions.length} · Page {im.pageNumber} ({im.fileName})
+                              </div>
+                              <PageImage image={im} highlight={r.bbox} className="bg-white" />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div style={{ width: `${zoom * 100}%`, minWidth: "100%", transition: "width 0.15s ease-out" }}>
+                        <PageImage
+                          image={targetImage}
+                          highlight={answerRegions[0]?.bbox}
+                          className="shadow-sm rounded-lg overflow-hidden bg-white"
+                        />
+                      </div>
+                    )
                   ) : (
                     <div className="space-y-4 w-full flex flex-col items-center">
                       {answerRegions.map((r, i) => {
@@ -564,6 +594,11 @@ export function ReviewQueueInner() {
                             style={{ width: `${zoom * 100}%`, minWidth: "100%", transition: "width 0.15s ease-out" }}
                             className="rounded-lg shadow-sm border border-slate-200 overflow-hidden bg-white"
                           >
+                            {answerRegions.length > 1 && (
+                              <div className="border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-600">
+                                Part {i + 1} of {answerRegions.length} · Page {im.pageNumber} ({im.fileName})
+                              </div>
+                            )}
                             <RegionCrop image={im} rect={r.bbox} zoom={1} />
                           </div>
                         );

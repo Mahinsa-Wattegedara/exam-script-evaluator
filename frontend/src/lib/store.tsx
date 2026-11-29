@@ -697,6 +697,7 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
         questionNumber?: string;
         pageNumber?: number;
         bbox?: Rect;
+        regions?: { pageNumber: number; bbox: Rect }[];
         rawText: string;
         blankDetected: boolean;
         spans: { id: string; lineNumber: number; text: string; confidence: number | string }[];
@@ -728,16 +729,24 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
             } else {
               existsQ.number = label;
             }
-            if (res.bbox && orderedImgs.length > 0) {
-              const pageIdx = Math.max(0, Math.min(orderedImgs.length - 1, (res.pageNumber ?? 1) - 1));
-              const targetImg = orderedImgs.find((im) => im.pageNumber === res.pageNumber) ?? orderedImgs[pageIdx];
-              d.regions.push({
-                id: uid("reg"),
-                scriptId,
-                imageId: targetImg.id,
-                questionId: res.questionId,
-                sequenceOrder: 1,
-                bbox: res.bbox,
+            const boxes =
+              res.regions && res.regions.length > 0
+                ? res.regions
+                : res.bbox
+                ? [{ pageNumber: res.pageNumber ?? 1, bbox: res.bbox }]
+                : [];
+            if (orderedImgs.length > 0) {
+              boxes.forEach((box, seqIdx) => {
+                const pageIdx = Math.max(0, Math.min(orderedImgs.length - 1, (box.pageNumber ?? 1) - 1));
+                const targetImg = orderedImgs.find((im) => im.pageNumber === box.pageNumber) ?? orderedImgs[pageIdx];
+                d.regions.push({
+                  id: uid("reg"),
+                  scriptId,
+                  imageId: targetImg.id,
+                  questionId: res.questionId,
+                  sequenceOrder: seqIdx + 1,
+                  bbox: box.bbox,
+                });
               });
             }
           });

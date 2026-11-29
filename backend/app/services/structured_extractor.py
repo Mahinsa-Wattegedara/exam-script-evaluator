@@ -11,6 +11,7 @@ from PIL import Image, ImageEnhance, ImageOps
 from app.schemas.module1 import (
     ExtractedFlagSchema,
     ExtractedSpanSchema,
+    QuestionRegionBoxSchema,
     ScriptPageImagePayload,
     RectSchema,
     StructuredQuestionResultSchema,
@@ -83,6 +84,9 @@ TASK:
       "questionNumber": "Q1",
       "pageNumber": 1,
       "bbox": { "x": 6.0, "y": 18.0, "width": 88.0, "height": 28.0 },
+      "continuationRegions": [
+        { "pageNumber": 2, "bbox": { "x": 6.0, "y": 14.0, "width": 88.0, "height": 32.0 } }
+      ],
       "blankDetected": false,
       "hasDiagramOrTable": false,
       "hasUnsupportedContent": false,
@@ -99,7 +103,7 @@ TASK:
   ]
 }
 3. "bbox" MUST use percentage coordinates (0 to 100) on "pageNumber" tightly framing that question's handwritten answer (with y >= 15 below the header bar on Page 1), width > 0, height > 0, x + width <= 100, y + height <= 100.
-4. If a single question continues onto the next page, merge all its lines in order under one entry and set "pageNumber" and "bbox" to its primary block on the starting page.
+4. If a single question continues onto the next page(s), merge all its lines in order under one entry, set "pageNumber" and "bbox" to its primary block on the starting page, AND list every continuation block on subsequent page(s) inside "continuationRegions" with its "pageNumber" and percentage "bbox" (use "continuationRegions": [] when a question is on a single page).
 5. Transcribe handwritten text, mathematical notation, equations, bullet points, and terminology faithfully line by line. Never fabricate words not written by the student.
 6. If any word or symbol is smudged, crossed out, or ambiguous, mark the unclear token with `[?]` inside "text", set lower "confidence" (0.50 - 0.75), and describe it briefly in "unclearNote".
 7. If an answer region is blank or unanswered, set "blankDetected": true and "lines": [].
@@ -379,19 +383,16 @@ async def extract_structured_from_pages(
         raise RuntimeError("No handwritten questions were detected in the uploaded page image(s).")
 
     results: list[StructuredQuestionResultSchema] = []
-    seen_ids: set[str] = set()
+    results_by_id: dict[str, StructuredQuestionResultSchema] = {}
     num_pages = len(pages)
 
-    for idx, q_obj in enumerate(raw_questions[:10]):
+    for idx, q_obj in enumerate(raw_questions[:15]):
         if not isinstance(q_obj, dict):
             continue
         raw_num = str(q_obj.get("questionNumber") or f"Q{idx + 1}").strip()
         m = re.search(r"(\d+[a-z]?)", raw_num, flags=re.IGNORECASE)
         norm_num = f"Q{m.group(1)}" if m else f"Q{idx + 1}"
         cand_id = f"q{m.group(1).lower()}" if m else f"q{idx + 1}"
-        if cand_id in seen_ids:
-            cand_id = f"q{idx + 1}"
-        seen_ids.add(cand_id)
 
         try:
             page_no = max(1, min(num_pages, int(q_obj.get("pageNumber") or 1)))
@@ -399,18 +400,69 @@ async def extract_structured_from_pages(
             page_no = 1
 
         bbox = _clamp_bbox(q_obj.get("bbox"), idx)
+        q_regions: list[QuestionRegionBoxSchema] = [
+            QuestionRegionBoxSchema(pageNumber=page_no, bbox=bbox)
+        ]
+        raw_conts = q_obj.get("continuationRegions")
+        if isinstance(raw_conts, list):
+            for c_idx, c_obj in enumerate(raw_conts):
+                if not isinstance(c_obj, dict):
+                    continue
+                try:
+                    c_page = max(1, min(num_pages, int(c_obj.get("pageNumber") or min(num_pages, page_no + 1))))
+                except Exception:
+                    c_page = min(num_pages, page_no + 1)
+                c_bbox = _clamp_bbox(c_obj.get("bbox"), c_idx)
+                q_regions.append(QuestionRegionBoxSchema(pageNumber=c_page, bbox=c_bbox))
+
         blank_detected, spans, flags, raw_text = _build_spans_and_flags(cand_id, q_obj)
-        results.append(
-            StructuredQuestionResultSchema(
-                questionId=cand_id,
-                questionNumber=norm_num,
-                pageNumber=page_no,
-                bbox=bbox,
-                rawText=raw_text,
-                blankDetected=blank_detected,
-                spans=spans,
-                flags=flags,
-            )
+
+        if cand_id in results_by_id:
+            # Vision model emitted a separate continuation entry for the same question ID:
+            # merge its regions, renumbered spans, flags, and raw text in order.
+            existing = results_by_id[cand_id]
+            existing.regions.extend(q_regions)
+            span_id_map: dict[str, str] = {}
+            base_line = len(existing.spans)
+            for offset, sp in enumerate(spans, start=1):
+                new_line = base_line + offset
+                new_id = f"{cand_id}-L{new_line}"
+                span_id_map[sp.id] = new_id
+                existing.spans.append(
+                    ExtractedSpanSchema(
+                        id=new_id,
+                        lineNumber=new_line,
+                        text=sp.text,
+                        confidence=sp.confidence,
+                    )
+                )
+            for fl in flags:
+                if fl.type == "BLANK_ANSWER" and not existing.blankDetected:
+                    continue
+                existing.flags.append(
+                    ExtractedFlagSchema(
+                        type=fl.type,
+                        message=fl.message,
+                        spanId=span_id_map.get(fl.spanId, fl.spanId) if fl.spanId else None,
+                    )
+                )
+            if raw_text:
+                existing.rawText = f"{existing.rawText}\n{raw_text}".strip() if existing.rawText else raw_text
+            existing.blankDetected = existing.blankDetected and blank_detected
+            continue
+
+        entry = StructuredQuestionResultSchema(
+            questionId=cand_id,
+            questionNumber=norm_num,
+            pageNumber=page_no,
+            bbox=bbox,
+            regions=q_regions,
+            rawText=raw_text,
+            blankDetected=blank_detected,
+            spans=spans,
+            flags=flags,
         )
+        results_by_id[cand_id] = entry
+        results.append(entry)
 
     return active_model, results
