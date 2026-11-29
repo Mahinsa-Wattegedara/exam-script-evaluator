@@ -8,6 +8,7 @@ import httpx
 
 from app.main import app
 from app.schemas.auth import SessionUserSchema
+from app.services.email_service import resolve_reset_base_url
 from app.services.crypto_service import (
     hash_password,
     sign_password_reset_token,
@@ -162,3 +163,41 @@ class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(reuse.status_code, 400)
             self.assertIn("already been used", reuse.json()["error"].lower())
+
+    def test_reset_base_url_ignores_dashboard_and_strips_paths(self):
+        # 1. Vercel dashboard URL in FRONTEND_URL is ignored; falls back to allowlisted client_origin
+        with patch(
+            "app.services.email_service._resolve_env_var",
+            side_effect=lambda name: (
+                "https://vercel.com/alfredjoejrs-projects/exam-script-evaluator/7WdDrthd9icYd3NFJY8CWxMWA844"
+                if name == "FRONTEND_URL"
+                else ""
+            ),
+        ):
+            self.assertEqual(
+                resolve_reset_base_url("https://exam-script-evaluator.vercel.app"),
+                "https://exam-script-evaluator.vercel.app",
+            )
+
+        # 2. Path/query on FRONTEND_URL is stripped to origin-only
+        with patch(
+            "app.services.email_service._resolve_env_var",
+            side_effect=lambda name: "https://exam-script-evaluator.vercel.app/login" if name == "FRONTEND_URL" else "",
+        ):
+            self.assertEqual(
+                resolve_reset_base_url(),
+                "https://exam-script-evaluator.vercel.app",
+            )
+
+        # 3. Untrusted client_origin is rejected when no env override exists
+        with patch("app.services.email_service._resolve_env_var", return_value=""):
+            self.assertEqual(
+                resolve_reset_base_url("https://evil.example.com"),
+                "http://localhost:3000",
+            )
+
+            # 4. Localhost dev origin is accepted cleanly
+            self.assertEqual(
+                resolve_reset_base_url("http://localhost:3000"),
+                "http://localhost:3000",
+            )

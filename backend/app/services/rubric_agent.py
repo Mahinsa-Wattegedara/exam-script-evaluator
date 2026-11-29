@@ -14,6 +14,7 @@ from app.services.rubric_validation import (
     InsufficientRubricSource,
     check_rubric_questions,
     check_rubric_source,
+    check_source_consistency,
     decode_rubric_questions,
     heading_marks,
     source_question_headings,
@@ -85,6 +86,11 @@ def check_ocr_quality(state: RubricState) -> dict:
     if readable_ocr(supplied_text):
         return {"transcript": supplied_text, "ocr_model": "pdf-text-fallback"}
     raise InsufficientRubricSource("OCR could not read enough of the source. Upload a clearer scan or paste the marking scheme text.")
+
+
+def validate_source(state: RubricState) -> dict:
+    check_source_consistency(state["transcript"])
+    return {}
 
 
 async def draft_rubric(state: DraftState) -> dict:
@@ -210,12 +216,14 @@ graph = StateGraph(RubricState)
 graph.add_node("read_text", read_text)
 graph.add_node("read_images", read_images)
 graph.add_node("check_ocr_quality", check_ocr_quality)
+graph.add_node("validate_source", validate_source)
 graph.add_node("draft_chunk", draft_chunk)
 graph.add_node("merge_chunks", merge_chunks)
 graph.add_conditional_edges(START, source_path)
 graph.add_edge("read_images", "check_ocr_quality")
-graph.add_conditional_edges("read_text", send_chunks, ["draft_chunk"])
-graph.add_conditional_edges("check_ocr_quality", send_chunks, ["draft_chunk"])
+graph.add_edge("read_text", "validate_source")
+graph.add_edge("check_ocr_quality", "validate_source")
+graph.add_conditional_edges("validate_source", send_chunks, ["draft_chunk"])
 graph.add_edge("draft_chunk", "merge_chunks")
 graph.add_edge("merge_chunks", END)
 rubric_agent = graph.compile()
