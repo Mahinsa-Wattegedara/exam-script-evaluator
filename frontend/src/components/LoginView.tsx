@@ -349,7 +349,11 @@ export function LoginView({ onBack, onSuccess }: LoginViewProps) {
             <button
               type="submit"
               disabled={loading}
-              className="w-full h-12 mt-2 bg-primary hover:bg-primary-hover text-deep font-semibold rounded-xl text-sm transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              className={`w-full h-12 mt-2 ${
+                mode === "signin"
+                  ? "bg-sidebar hover:bg-deep text-white"
+                  : "bg-primary hover:bg-primary-hover text-deep"
+              } font-semibold rounded-xl text-sm transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60`}
             >
               {loading ? (
                 <>

@@ -75,21 +75,16 @@ export function LandingPage({ onLogin }: LandingPageProps) {
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8 items-center">
           {/* Left Column: Copy */}
           <div className="lg:col-span-7 flex flex-col items-start gap-6">
-            <div className="inline-flex items-center gap-2 bg-primary/30 border border-primary-text/50 rounded-full px-3.5 py-1 text-xs font-semibold text-mint">
-              <span className="size-2 rounded-full bg-mint animate-pulse"></span>
-              Exam script evaluation
-            </div>
-
             <h1 className="text-4xl sm:text-5xl lg:text-[52px] font-bold tracking-tight leading-[1.15]">
-              Mark scripts from{" "}
+              From handwritten{" "}
               <span className="text-mint underline decoration-primary underline-offset-8">
-                scheme
+                script
               </span>{" "}
-              to release
+              to released result
             </h1>
 
             <p className="text-base sm:text-lg text-mint/90 max-w-xl leading-relaxed">
-              ScriptX guides teachers through upload, transcripts, dual marking and review — then releases results students can see.
+              Two independent markers, one clear decision. ScriptX flags the answers that need a closer look, so every mark is fair, checked, and explained.
             </p>
 
             <div className="flex flex-wrap items-center gap-4 pt-2">
@@ -108,10 +103,6 @@ export function LandingPage({ onLogin }: LandingPageProps) {
                 See the flow
               </button>
             </div>
-
-            <p className="text-xs text-mint/70 pt-2">
-              Built for Teacher, Student and Administrator workspaces
-            </p>
           </div>
 
           {/* Right Column: Hero Visual (Flow Stepper Preview) */}
@@ -163,7 +154,7 @@ export function LandingPage({ onLogin }: LandingPageProps) {
       {/* 3. Flow Section */}
       <section id="pipeline" className="bg-primary-tint py-20 px-6 lg:px-16 scroll-mt-12">
         <div className="max-w-7xl mx-auto flex flex-col gap-12">
-          <div>
+          <div className="text-center">
             <span className="text-xs font-bold tracking-wider uppercase text-primary-text">Flow</span>
             <h2 className="text-3xl sm:text-4xl font-bold text-ink mt-2">
               From scheme to release in six stages
@@ -234,7 +225,7 @@ export function LandingPage({ onLogin }: LandingPageProps) {
       {/* 4. Roles Section */}
       <section id="roles" className="bg-white py-20 px-6 lg:px-16 scroll-mt-12">
         <div className="max-w-7xl mx-auto flex flex-col gap-12">
-          <div>
+          <div className="text-center">
             <span className="text-xs font-bold tracking-wider uppercase text-primary-text">Roles</span>
             <h2 className="text-3xl sm:text-4xl font-bold text-ink mt-2">Features by role</h2>
             <p className="text-secondary text-base sm:text-lg mt-2">
@@ -244,22 +235,22 @@ export function LandingPage({ onLogin }: LandingPageProps) {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {/* Teacher */}
-            <div className="p-8 rounded-2xl border border-border shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow">
-              <div className="flex flex-col gap-4">
-                <div className="size-12 rounded-xl bg-role-teacher-tint text-role-teacher flex items-center justify-center">
+            <div className="p-8 rounded-2xl border border-border shadow-sm flex flex-col items-center text-center justify-between hover:shadow-md transition-shadow">
+              <div className="w-full flex flex-col items-center gap-4">
+                <div className="size-12 rounded-xl bg-sidebar text-mint flex items-center justify-center">
                   <svg className="size-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
                   </svg>
                 </div>
                 <h3 className="text-xl font-bold text-ink">Teacher</h3>
-                <ul className="space-y-2 text-sm text-secondary">
-                  <li className="flex items-start gap-2">
+                <ul className="w-full space-y-2 text-sm text-secondary">
+                  <li className="flex items-start justify-center gap-2 text-center">
                     <span className="text-primary-text font-bold">•</span> Run assessments through the flow
                   </li>
-                  <li className="flex items-start gap-2">
+                  <li className="flex items-start justify-center gap-2 text-center">
                     <span className="text-primary-text font-bold">•</span> Approve transcripts before marking
                   </li>
-                  <li className="flex items-start gap-2">
+                  <li className="flex items-start justify-center gap-2 text-center">
                     <span className="text-primary-text font-bold">•</span> Decide marks, release results, resolve student requests
                   </li>
                 </ul>
@@ -267,29 +258,29 @@ export function LandingPage({ onLogin }: LandingPageProps) {
               <button
                 type="button"
                 onClick={onLogin}
-                className="mt-8 text-sm font-semibold text-primary-text hover:text-primary-text flex items-center gap-1 cursor-pointer"
+                className="mt-8 text-sm font-semibold text-primary-text hover:text-primary-text flex items-center justify-center gap-1 cursor-pointer"
               >
                 Open teacher workspace →
               </button>
             </div>
 
             {/* Student */}
-            <div className="p-8 rounded-2xl border border-border shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow">
-              <div className="flex flex-col gap-4">
-                <div className="size-12 rounded-xl bg-role-evaluator-a-tint text-role-evaluator-a flex items-center justify-center">
+            <div className="p-8 rounded-2xl border border-border shadow-sm flex flex-col items-center text-center justify-between hover:shadow-md transition-shadow">
+              <div className="w-full flex flex-col items-center gap-4">
+                <div className="size-12 rounded-xl bg-sidebar text-mint flex items-center justify-center">
                   <svg className="size-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                   </svg>
                 </div>
                 <h3 className="text-xl font-bold text-ink">Student</h3>
-                <ul className="space-y-2 text-sm text-secondary">
-                  <li className="flex items-start gap-2">
+                <ul className="w-full space-y-2 text-sm text-secondary">
+                  <li className="flex items-start justify-center gap-2 text-center">
                     <span className="text-primary-text font-bold">•</span> View released marks and feedback
                   </li>
-                  <li className="flex items-start gap-2">
+                  <li className="flex items-start justify-center gap-2 text-center">
                     <span className="text-primary-text font-bold">•</span> Submit a review request on a question
                   </li>
-                  <li className="flex items-start gap-2">
+                  <li className="flex items-start justify-center gap-2 text-center">
                     <span className="text-primary-text font-bold">•</span> Track request status after release
                   </li>
                 </ul>
@@ -297,30 +288,30 @@ export function LandingPage({ onLogin }: LandingPageProps) {
               <button
                 type="button"
                 onClick={onLogin}
-                className="mt-8 text-sm font-semibold text-primary-text hover:text-primary-text flex items-center gap-1 cursor-pointer"
+                className="mt-8 text-sm font-semibold text-primary-text hover:text-primary-text flex items-center justify-center gap-1 cursor-pointer"
               >
                 View student results →
               </button>
             </div>
 
             {/* Administrator */}
-            <div className="p-8 rounded-2xl border border-border shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow">
-              <div className="flex flex-col gap-4">
-                <div className="size-12 rounded-xl bg-primary-tint text-secondary flex items-center justify-center">
+            <div className="p-8 rounded-2xl border border-border shadow-sm flex flex-col items-center text-center justify-between hover:shadow-md transition-shadow">
+              <div className="w-full flex flex-col items-center gap-4">
+                <div className="size-12 rounded-xl bg-sidebar text-mint flex items-center justify-center">
                   <svg className="size-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                   </svg>
                 </div>
                 <h3 className="text-xl font-bold text-ink">Administrator</h3>
-                <ul className="space-y-2 text-sm text-secondary">
-                  <li className="flex items-start gap-2">
+                <ul className="w-full space-y-2 text-sm text-secondary">
+                  <li className="flex items-start justify-center gap-2 text-center">
                     <span className="text-primary-text font-bold">•</span> Manage demonstration accounts
                   </li>
-                  <li className="flex items-start gap-2">
+                  <li className="flex items-start justify-center gap-2 text-center">
                     <span className="text-primary-text font-bold">•</span> Control runtime budget
                   </li>
-                  <li className="flex items-start gap-2">
+                  <li className="flex items-start justify-center gap-2 text-center">
                     <span className="text-primary-text font-bold">•</span> Set retention settings
                   </li>
                 </ul>
@@ -328,7 +319,7 @@ export function LandingPage({ onLogin }: LandingPageProps) {
               <button
                 type="button"
                 onClick={onLogin}
-                className="mt-8 text-sm font-semibold text-primary-text hover:text-primary-text flex items-center gap-1 cursor-pointer"
+                className="mt-8 text-sm font-semibold text-primary-text hover:text-primary-text flex items-center justify-center gap-1 cursor-pointer"
               >
                 Open admin settings →
               </button>
@@ -339,8 +330,8 @@ export function LandingPage({ onLogin }: LandingPageProps) {
 
       {/* 5. Dual Evaluator Section */}
       <section className="bg-bg py-20 px-6 lg:px-16 border-t border-border/60">
-        <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-          <div className="lg:col-span-7 flex flex-col gap-4">
+        <div className="max-w-7xl mx-auto">
+          <div className="max-w-3xl mx-auto flex flex-col items-center gap-4 text-center">
             <span className="text-xs font-bold tracking-wider uppercase text-primary-text">Dual Evaluators</span>
             <h2 className="text-3xl sm:text-4xl font-bold text-ink">
               Two evaluators, one teacher decision
@@ -349,32 +340,13 @@ export function LandingPage({ onLogin }: LandingPageProps) {
               Evaluator A and Evaluator B mark independently. When marks disagree, the answer enters the review queue. The teacher sets the final mark and feedback.
             </p>
           </div>
-
-          <div className="lg:col-span-5 bg-white p-6 rounded-2xl border border-border shadow-md">
-            <div className="flex items-center gap-3 mb-4">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-role-evaluator-a-tint text-role-evaluator-a">
-                <span className="size-2 rounded-full bg-role-evaluator-a"></span>
-                Evaluator A
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-role-evaluator-b-tint text-role-evaluator-b">
-                <span className="size-2 rounded-full bg-role-evaluator-b"></span>
-                Evaluator B
-              </span>
-            </div>
-            <p className="text-sm font-medium text-secondary">
-              Review queue · teacher sets final mark
-            </p>
-            <p className="text-xs text-muted mt-1">
-              Automatic escalation guarantees no score averaging or unverified marks.
-            </p>
-          </div>
         </div>
       </section>
 
       {/* 6. How it works Section */}
       <section id="how-it-works" className="bg-white py-20 px-6 lg:px-16 scroll-mt-12">
         <div className="max-w-7xl mx-auto flex flex-col gap-12">
-          <div>
+          <div className="text-center">
             <span className="text-xs font-bold tracking-wider uppercase text-primary-text">How It Works</span>
             <h2 className="text-3xl sm:text-4xl font-bold text-ink mt-2">
               Start an assessment in four steps
@@ -391,8 +363,8 @@ export function LandingPage({ onLogin }: LandingPageProps) {
               { num: 3, text: "Review dual-evaluator marks" },
               { num: 4, text: "Release results to students" },
             ].map((item) => (
-              <div key={item.num} className="flex items-start gap-4 p-5 rounded-2xl bg-bg border border-border/80">
-                <div className="size-9 rounded-full bg-mint text-primary-text font-bold flex items-center justify-center shrink-0">
+              <div key={item.num} className="flex flex-col items-center text-center gap-4 p-5 rounded-2xl bg-bg border border-border/80">
+                <div className="size-9 rounded-full bg-sidebar text-mint font-bold flex items-center justify-center shrink-0">
                   {item.num}
                 </div>
                 <p className="text-sm font-semibold text-secondary leading-snug pt-1">
@@ -406,42 +378,42 @@ export function LandingPage({ onLogin }: LandingPageProps) {
 
       {/* 8. Public / Marketing Footer */}
       <footer className="bg-sidebar text-muted py-12 px-6 lg:px-16 border-t border-mint/15 text-xs">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-start justify-between gap-8">
-          <div className="flex flex-col gap-3">
+        <div className="max-w-7xl mx-auto flex flex-col items-center text-center gap-8">
+          <div className="flex flex-col items-center gap-3">
             <img src="/scriptx-logo.png" alt="ScriptX" className="h-7 w-auto object-contain" />
             <p className="text-muted max-w-xs">
               ScriptX — Teacher-supervised exam evaluation platform for handwritten scripts.
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-12">
-            <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap justify-center gap-12">
+            <div className="flex flex-col items-center gap-2">
               <span className="font-semibold text-white text-sm">Product</span>
-              <button type="button" onClick={() => scrollTo("how-it-works")} className="hover:text-white text-left cursor-pointer">
+              <button type="button" onClick={() => scrollTo("how-it-works")} className="hover:text-white text-center cursor-pointer">
                 How it works
               </button>
-              <button type="button" onClick={() => scrollTo("pipeline")} className="hover:text-white text-left cursor-pointer">
+              <button type="button" onClick={() => scrollTo("pipeline")} className="hover:text-white text-center cursor-pointer">
                 Flow
               </button>
-              <button type="button" onClick={() => scrollTo("roles")} className="hover:text-white text-left cursor-pointer">
+              <button type="button" onClick={() => scrollTo("roles")} className="hover:text-white text-center cursor-pointer">
                 Roles
               </button>
             </div>
 
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col items-center gap-2">
               <span className="font-semibold text-white text-sm">Workspaces</span>
-              <button type="button" onClick={onLogin} className="hover:text-white text-left cursor-pointer">
+              <button type="button" onClick={onLogin} className="hover:text-white text-center cursor-pointer">
                 Teacher workspace
               </button>
-              <button type="button" onClick={onLogin} className="hover:text-white text-left cursor-pointer">
+              <button type="button" onClick={onLogin} className="hover:text-white text-center cursor-pointer">
                 Student workspace
               </button>
-              <button type="button" onClick={onLogin} className="hover:text-white text-left cursor-pointer">
+              <button type="button" onClick={onLogin} className="hover:text-white text-center cursor-pointer">
                 Admin console
               </button>
             </div>
 
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col items-center gap-2">
               <span className="font-semibold text-white text-sm">System</span>
               <span>Help · Terms · Privacy</span>
               <span>© 2026 ScriptX. All rights reserved.</span>
