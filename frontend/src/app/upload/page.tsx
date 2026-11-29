@@ -198,16 +198,16 @@ export default function UploadPage() {
     <div className="space-y-6 pb-12">
       {/* Page Header (Figma 19:226) */}
       <div>
-        <h1 className="font-heading text-3xl font-bold tracking-tight text-[color:var(--x-ink,#111827)]">
+        <h1 className="font-heading text-3xl font-bold tracking-tight text-ink">
           Script images
         </h1>
-        <p className="mt-1 text-sm text-[color:var(--x-secondary,#4b5563)]">
+        <p className="mt-1 text-sm text-secondary">
           {state.assessment.title || "Mid-semester assessment"} / 48 scripts expected
         </p>
       </div>
 
       {/* Script Upload Drop Zone Card (Figma 121:3166) */}
-      <div className="rounded-2xl border border-[color:var(--x-border,#e4e7ef)] bg-white p-8 shadow-sm space-y-6">
+      <div className="rounded-2xl border border-border bg-white p-8 shadow-sm space-y-6">
         <div
           onDragOver={(e) => {
             e.preventDefault();
@@ -220,20 +220,20 @@ export default function UploadPage() {
             addFiles([...e.dataTransfer.files]);
           }}
           className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6 rounded-2xl p-6 transition ${
-            drag ? "bg-indigo-50 border-2 border-dashed border-indigo-500" : "bg-[color:var(--x-bg,#f5f6fa)]/50 border border-slate-200"
+            drag ? "bg-primary-tint border-2 border-dashed border-border" : "bg-bg/50 border border-border"
           }`}
         >
           <div className="flex items-center gap-5">
-            <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-[color:var(--x-primary100,#e0e3ff)] text-[color:var(--x-primary700,#3730a3)]">
-              <svg viewBox="0 0 24 24" className="size-7 text-[color:var(--t-dark)]" fill="none" stroke="currentColor" strokeWidth={2}>
+            <div className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-mint text-primary-text">
+              <svg viewBox="0 0 24 24" className="size-7 text-deep" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </div>
             <div>
-              <div className="font-heading text-xl font-semibold text-[color:var(--x-ink,#111827)]">
+              <div className="font-heading text-xl font-semibold text-ink">
                 Drop JPEG or PNG images here
               </div>
-              <p className="mt-1 text-xs text-[color:var(--x-secondary,#4b5563)]">
+              <p className="mt-1 text-xs text-secondary">
                 Up to 10 images per script · 10 MB per image · Maximum 100 scripts per assessment
               </p>
             </div>
@@ -242,9 +242,9 @@ export default function UploadPage() {
           <div className="flex items-center gap-3 shrink-0">
             <button
               onClick={() => input.current?.click()}
-              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-[color:var(--x-border,#e4e7ef)] bg-white px-5 text-sm font-semibold text-[color:var(--x-primary700,#3730a3)] shadow-sm hover:bg-slate-50 transition"
+              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-border bg-white px-5 text-sm font-semibold text-primary-text shadow-sm hover:bg-bg transition"
             >
-              <svg viewBox="0 0 24 24" className="size-5 text-[color:var(--t-dark)]" fill="none" stroke="currentColor" strokeWidth={2}>
+              <svg viewBox="0 0 24 24" className="size-5 text-deep" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
               Browse files
@@ -265,13 +265,13 @@ export default function UploadPage() {
 
         {/* Upload Limits Chips (Figma 121:3173) */}
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center rounded-full bg-[color:var(--x-primary50,#f0f1ff)] px-4 py-2 text-xs font-semibold text-[color:var(--x-primary700,#3730a3)]">
+          <div className="flex items-center rounded-full bg-primary-tint px-4 py-2 text-xs font-semibold text-primary-text">
             10 images per script
           </div>
-          <div className="flex items-center rounded-full bg-[color:var(--x-primary50,#f0f1ff)] px-4 py-2 text-xs font-semibold text-[color:var(--x-primary700,#3730a3)]">
+          <div className="flex items-center rounded-full bg-primary-tint px-4 py-2 text-xs font-semibold text-primary-text">
             10 MB per image
           </div>
-          <div className="flex items-center rounded-full bg-[color:var(--x-primary50,#f0f1ff)] px-4 py-2 text-xs font-semibold text-[color:var(--x-primary700,#3730a3)]">
+          <div className="flex items-center rounded-full bg-primary-tint px-4 py-2 text-xs font-semibold text-primary-text">
             100 scripts
           </div>
         </div>
@@ -304,7 +304,7 @@ export default function UploadPage() {
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
                 <Link
                   href={`/scripts/${targetScript.id}`}
-                  className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 transition"
+                  className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-xs font-semibold text-deep shadow-sm hover:bg-primary-hover transition"
                 >
                   <span>Start masking &amp; setup ({targetScript.pseudonymousCode}) →</span>
                 </Link>
@@ -321,27 +321,27 @@ export default function UploadPage() {
       )}
 
       {/* Script Files Table Card (Figma 121:3180) */}
-      <div className="overflow-hidden rounded-2xl border border-[color:var(--x-border,#e4e7ef)] bg-white shadow-sm">
+      <div className="overflow-hidden rounded-2xl border border-border bg-white shadow-sm">
         {/* Page grouping control (M1-01 / M1-03 continuation safety) */}
-        <div className="flex flex-col gap-3 border-b border-[color:var(--x-border,#e4e7ef)] px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-3 border-b border-border px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <div className="text-sm font-semibold text-[color:var(--x-ink,#111827)]">How should these pages be grouped?</div>
-            <p className="mt-0.5 text-xs text-[color:var(--x-secondary,#4b5563)]">
+            <div className="text-sm font-semibold text-ink">How should these pages be grouped?</div>
+            <p className="mt-0.5 text-xs text-secondary">
               {mode === "single"
                 ? "All staged pages belong to one student's script, in the order shown. Answers that continue onto the next page stay together."
                 : "Pages are split into separate scripts by filename prefix (e.g. scriptA_p1.jpg + scriptA_p2.jpg → one script)."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="inline-flex rounded-xl border border-[color:var(--x-border,#e4e7ef)] bg-[color:var(--x-bg,#f5f6fa)] p-1">
+            <div className="inline-flex rounded-xl border border-border bg-bg p-1">
               <button
                 type="button"
                 onClick={() => setMode("single")}
                 disabled={busy}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   mode === "single"
-                    ? "bg-white text-[color:var(--x-primary700,#3730a3)] shadow-sm"
-                    : "text-[color:var(--x-secondary,#4b5563)] hover:text-[color:var(--x-ink,#111827)]"
+                    ? "bg-white text-primary-text shadow-sm"
+                    : "text-secondary hover:text-ink"
                 }`}
               >
                 One script (all pages)
@@ -352,8 +352,8 @@ export default function UploadPage() {
                 disabled={busy}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   mode === "prefix"
-                    ? "bg-white text-[color:var(--x-primary700,#3730a3)] shadow-sm"
-                    : "text-[color:var(--x-secondary,#4b5563)] hover:text-[color:var(--x-ink,#111827)]"
+                    ? "bg-white text-primary-text shadow-sm"
+                    : "text-secondary hover:text-ink"
                 }`}
               >
                 Split by filename
@@ -364,7 +364,7 @@ export default function UploadPage() {
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
                 disabled={busy}
-                className="h-9 rounded-xl border border-[color:var(--x-border,#e4e7ef)] bg-white px-3 text-xs font-medium text-[color:var(--x-ink,#111827)]"
+                className="h-9 rounded-xl border border-border bg-white px-3 text-xs font-medium text-ink"
                 title="Create a new script or append these pages to an existing script"
               >
                 <option value="new">New script</option>
@@ -389,7 +389,7 @@ export default function UploadPage() {
         )}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-[color:var(--x-border,#e4e7ef)] bg-slate-50/70 text-xs font-normal text-[color:var(--x-secondary,#4b5563)]">
+            <thead className="border-b border-border bg-bg/70 text-xs font-normal text-secondary">
               <tr>
                 <th className="px-6 py-3 w-8" />
                 <th className="px-2 py-3 w-12" />
@@ -400,10 +400,10 @@ export default function UploadPage() {
                 <th className="px-6 py-3 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[color:var(--x-border,#e4e7ef)]">
+            <tbody className="divide-y divide-border">
               {groups.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-xs text-slate-500">
+                  <td colSpan={7} className="px-6 py-12 text-center text-xs text-muted">
                     No files staged yet. Drag &amp; drop handwritten script images above to begin.
                   </td>
                 </tr>
@@ -414,13 +414,13 @@ export default function UploadPage() {
                   return (
                     <Fragment key={key}>
                       {/* Script Group Header (Figma 121:3189) */}
-                      <tr className={hasError ? "bg-[color:var(--x-dangerTint,#fee2e2)]/40" : "bg-[color:var(--x-primary50,#f0f1ff)]"}>
+                      <tr className={hasError ? "bg-rose-100/40" : "bg-primary-tint"}>
                         <td colSpan={2} className="px-6 py-3">
-                          <span className="font-mono text-xs font-bold text-[color:var(--x-primary700,#3730a3)]">
+                          <span className="font-mono text-xs font-bold text-primary-text">
                             {scriptCode}
                           </span>
                         </td>
-                        <td colSpan={5} className="px-4 py-3 text-xs text-[color:var(--x-secondary,#4b5563)]">
+                        <td colSpan={5} className="px-4 py-3 text-xs text-secondary">
                           {items.length} page image{items.length > 1 ? "s" : ""}{hasError ? " · Needs attention" : ""}
                         </td>
                       </tr>
@@ -429,9 +429,9 @@ export default function UploadPage() {
                       {items.map((s, idx) => {
                         const isErr = !!s.error || s.state === "failed";
                         return (
-                          <tr key={s.id} className={isErr ? "bg-rose-50/40" : "hover:bg-slate-50/50 transition"}>
+                          <tr key={s.id} className={isErr ? "bg-rose-50/40" : "hover:bg-bg/50 transition"}>
                             {/* Grip icon */}
-                            <td className="px-6 py-4 text-slate-400">
+                            <td className="px-6 py-4 text-muted">
                               <svg viewBox="0 0 24 24" className="size-4" fill="currentColor">
                                 <circle cx="9" cy="6" r="1.5" />
                                 <circle cx="15" cy="6" r="1.5" />
@@ -443,50 +443,50 @@ export default function UploadPage() {
                             </td>
                             {/* Thumbnail */}
                             <td className="px-2 py-4">
-                              <div className="size-10 overflow-hidden rounded-lg border border-slate-200 bg-white">
+                              <div className="size-10 overflow-hidden rounded-lg border border-border bg-white">
                                 {s.previewUrl ? (
                                   <img src={s.previewUrl} alt="" className="size-full object-cover" />
                                 ) : (
-                                  <div className="flex size-full items-center justify-center text-slate-400 text-xs">IMG</div>
+                                  <div className="flex size-full items-center justify-center text-muted text-xs">IMG</div>
                                 )}
                               </div>
                             </td>
                             {/* File Name */}
                             <td className="px-4 py-4">
-                              <div className="font-semibold text-[color:var(--x-ink,#111827)]">{s.file.name}</div>
-                              <div className="text-xs text-[color:var(--x-secondary,#4b5563)]">{formatBytes(s.file.size)}</div>
+                              <div className="font-semibold text-ink">{s.file.name}</div>
+                              <div className="text-xs text-secondary">{formatBytes(s.file.size)}</div>
                               {s.error && <div className="text-xs text-rose-600 mt-1">{s.error}</div>}
                             </td>
                             {/* Script Code */}
-                            <td className="px-4 py-4 font-mono text-xs font-semibold text-[color:var(--x-ink,#111827)]">
+                            <td className="px-4 py-4 font-mono text-xs font-semibold text-ink">
                               {scriptCode}
                             </td>
                             {/* Page Order */}
-                            <td className="px-4 py-4 text-xs text-[color:var(--x-secondary,#4b5563)]">
+                            <td className="px-4 py-4 text-xs text-secondary">
                               {idx + 1} of {items.length}
                             </td>
                             {/* Status Pill */}
                             <td className="px-4 py-4">
                               {s.state === "done" && (
-                                <span className="inline-flex items-center gap-1.5 rounded-full bg-[color:var(--x-Moderatortint,#d1fae5)] px-2.5 py-1 text-xs font-semibold text-[color:var(--x-ink,#111827)]">
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
                                   <span className="size-2 rounded-full bg-emerald-500" />
                                   Uploaded
                                 </span>
                               )}
                               {isErr && (
-                                <span className="inline-flex items-center gap-1.5 rounded-full bg-[color:var(--x-dangerTint,#fee2e2)] px-2.5 py-1 text-xs font-semibold text-rose-800">
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-800">
                                   <span className="size-2 rounded-full bg-rose-500" />
                                   Invalid / Too large
                                 </span>
                               )}
                               {s.state === "staged" && !isErr && (
-                                <span className="inline-flex items-center gap-1.5 rounded-full bg-[color:var(--x-bg,#f5f6fa)] px-2.5 py-1 text-xs font-semibold text-[color:var(--x-ink,#111827)]">
-                                  <span className="size-2 rounded-full bg-blue-500" />
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-bg px-2.5 py-1 text-xs font-semibold text-ink">
+                                  <span className="size-2 rounded-full bg-role-evaluator-a" />
                                   Ready
                                 </span>
                               )}
                               {s.state === "uploading" && (
-                                <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700">
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-tint px-2.5 py-1 text-xs font-semibold text-primary-text">
                                   Uploading ({s.progress}%)
                                 </span>
                               )}
@@ -498,7 +498,7 @@ export default function UploadPage() {
                                   type="button"
                                   disabled={idx === 0}
                                   onClick={() => moveItem(key, idx, idx - 1)}
-                                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                                  className="rounded-lg p-1 text-muted hover:bg-primary-tint disabled:opacity-30"
                                   title="Move page up"
                                 >
                                   ▲
@@ -507,7 +507,7 @@ export default function UploadPage() {
                                   type="button"
                                   disabled={idx === items.length - 1}
                                   onClick={() => moveItem(key, idx, idx + 1)}
-                                  className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                                  className="rounded-lg p-1 text-muted hover:bg-primary-tint disabled:opacity-30"
                                   title="Move page down"
                                 >
                                   ▼
@@ -535,9 +535,9 @@ export default function UploadPage() {
       </div>
 
       {/* Action Bar (Figma 121:3199) */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 rounded-2xl border border-[color:var(--x-border,#e4e7ef)] bg-white p-6 shadow-sm">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 rounded-2xl border border-border bg-white p-6 shadow-sm">
         <div>
-          <p className="font-sans text-base font-semibold text-[color:var(--x-ink,#111827)]">
+          <p className="font-sans text-base font-semibold text-ink">
             {validCount} page{validCount === 1 ? "" : "s"} ready → {pendingGroups.length} script{pendingGroups.length === 1 ? "" : "s"}
             {attentionCount > 0 ? ` · ${attentionCount} file(s) need attention` : ""}
           </p>
@@ -551,7 +551,7 @@ export default function UploadPage() {
           {summary && summary.scripts.length > 0 && targetScript ? (
             <Link
               href={`/scripts/${targetScript.id}`}
-              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[color:var(--x-primary600,#4338ca)] px-6 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition"
+              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-semibold text-deep shadow-sm hover:bg-primary-hover transition"
             >
               <span>Continue to mask &amp; map {targetScript.pseudonymousCode} →</span>
             </Link>
@@ -559,7 +559,7 @@ export default function UploadPage() {
             <button
               onClick={upload}
               disabled={busy || validCount === 0 || !!oversizedGroup || tooManyScripts}
-              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[color:var(--x-primary600,#4338ca)] px-6 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-semibold text-deep shadow-sm hover:bg-primary-hover transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />

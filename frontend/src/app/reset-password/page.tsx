@@ -58,28 +58,28 @@ function ResetPasswordInner() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f5f6fa] flex items-center justify-center p-6 font-sans">
-      <div className="w-full max-w-[460px] bg-white rounded-2xl p-8 shadow-[0px_1px_3px_0px_rgba(17,24,39,0.03),0px_4px_16px_0px_rgba(17,24,39,0.06)] border border-[#e4e7ef] space-y-6">
+    <div className="min-h-screen bg-bg flex items-center justify-center p-6 font-sans">
+      <div className="w-full max-w-[460px] bg-white rounded-2xl p-8 shadow-card border border-border space-y-6">
         <div className="flex items-center justify-between">
-          <div className="text-xs font-bold uppercase tracking-wider text-[#4338ca]">
+          <div className="text-xs font-bold uppercase tracking-wider text-primary-text">
             ScriptX Account Recovery
           </div>
-          <Link href="/login" className="text-xs font-semibold text-[#4b5563] hover:text-[#111827]">
+          <Link href="/login" className="text-xs font-semibold text-secondary hover:text-ink">
             ← Back to Log in
           </Link>
         </div>
 
         <div>
-          <h1 className="font-heading text-2xl font-bold text-[#111827] leading-tight">
+          <h1 className="font-heading text-2xl font-bold text-ink leading-tight">
             Set a new password
           </h1>
-          <p className="text-sm text-[#4b5563] mt-1">
+          <p className="text-sm text-secondary mt-1">
             Choose a strong password of at least 8 characters for your ScriptX account.
           </p>
         </div>
 
         {!token && !success && (
-          <div className="bg-[#fee2e2] border border-[#fca5a5] rounded-xl p-3.5 text-xs text-[#991b1b]">
+          <div className="bg-rose-100 border border-rose-300 rounded-xl p-3.5 text-xs text-rose-800">
             This recovery link is missing its token or is malformed. Request a new password reset link from the{" "}
             <Link href="/login" className="font-semibold underline">
               Log in page
@@ -89,8 +89,8 @@ function ResetPasswordInner() {
         )}
 
         {error && (
-          <div className="bg-[#fee2e2] border border-[#fca5a5] rounded-xl p-3.5 flex items-start gap-3 text-xs text-[#991b1b]">
-            <span className="size-5 rounded-full bg-[#ef4444] text-white flex items-center justify-center font-bold shrink-0">
+          <div className="bg-rose-100 border border-rose-300 rounded-xl p-3.5 flex items-start gap-3 text-xs text-rose-800">
+            <span className="size-5 rounded-full bg-rose-500 text-white flex items-center justify-center font-bold shrink-0">
               !
             </span>
             <p className="leading-relaxed pt-0.5">{error}</p>
@@ -107,7 +107,7 @@ function ResetPasswordInner() {
             </div>
             <Link
               href="/login"
-              className="w-full h-12 bg-[#4338ca] hover:bg-[#3730a3] text-white font-semibold rounded-xl text-sm transition-all shadow-sm flex items-center justify-center"
+              className="w-full h-12 bg-primary hover:bg-primary-hover text-deep font-semibold rounded-xl text-sm transition-all shadow-sm flex items-center justify-center"
             >
               Continue to Log in →
             </Link>
@@ -115,7 +115,7 @@ function ResetPasswordInner() {
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-semibold text-[#111827] mb-1">New password</label>
+              <label className="block text-sm font-semibold text-ink mb-1">New password</label>
               <input
                 type="password"
                 value={newPassword}
@@ -124,12 +124,12 @@ function ResetPasswordInner() {
                 required
                 minLength={8}
                 disabled={!token || busy}
-                className="w-full h-12 px-3.5 rounded-xl border border-[#e4e7ef] bg-white text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#4338ca] disabled:opacity-50"
+                className="w-full h-12 px-3.5 rounded-xl border border-border bg-white text-sm text-ink focus:outline-none focus:ring-2 focus:ring-primary-text disabled:opacity-50"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-semibold text-[#111827] mb-1">Confirm new password</label>
+              <label className="block text-sm font-semibold text-ink mb-1">Confirm new password</label>
               <input
                 type="password"
                 value={confirmPassword}
@@ -138,14 +138,14 @@ function ResetPasswordInner() {
                 required
                 minLength={8}
                 disabled={!token || busy}
-                className="w-full h-12 px-3.5 rounded-xl border border-[#e4e7ef] bg-white text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#4338ca] disabled:opacity-50"
+                className="w-full h-12 px-3.5 rounded-xl border border-border bg-white text-sm text-ink focus:outline-none focus:ring-2 focus:ring-primary-text disabled:opacity-50"
               />
             </div>
 
             <button
               type="submit"
               disabled={!token || busy}
-              className="w-full h-12 bg-[#4338ca] hover:bg-[#3730a3] text-white font-semibold rounded-xl text-sm transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              className="w-full h-12 bg-primary hover:bg-primary-hover text-deep font-semibold rounded-xl text-sm transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
               {busy ? "Updating password..." : "Update password"}
             </button>
@@ -160,7 +160,7 @@ export default function ResetPasswordPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#f5f6fa] flex items-center justify-center text-sm text-slate-500">
+        <div className="min-h-screen bg-bg flex items-center justify-center text-sm text-muted">
           Loading password recovery...
         </div>
       }

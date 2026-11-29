@@ -34,13 +34,13 @@ export function TeacherDashboard() {
         <img
           src="/student-avatar.png"
           alt=""
-          className="size-14 shrink-0 rounded-full object-cover ring-2 ring-[color:var(--t-border)]"
+          className="size-14 shrink-0 rounded-full object-cover ring-2 ring-border"
         />
         <div className="min-w-0">
-          <h1 className="break-words font-heading text-3xl font-bold tracking-tight text-slate-900">
+          <h1 className="break-words font-heading text-3xl font-bold tracking-tight text-ink">
             Good day, {displayName}
           </h1>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-secondary">
             Teacher · {courseName} · {assessmentTitle}
           </p>
         </div>
@@ -50,35 +50,35 @@ export function TeacherDashboard() {
         {stats.map((stat) => (
           <div
             key={stat.label}
-            className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+            className="rounded-2xl border border-border bg-white p-5 shadow-sm"
           >
-            <p className="text-sm font-medium text-slate-600">{stat.label}</p>
-            <p className="mt-3 font-heading text-3xl font-bold text-slate-900">{stat.value}</p>
+            <p className="text-sm font-medium text-secondary">{stat.label}</p>
+            <p className="mt-3 font-heading text-3xl font-bold text-ink">{stat.value}</p>
           </div>
         ))}
       </section>
 
       <section className="grid gap-5 lg:grid-cols-[minmax(0,1.5fr)_minmax(280px,1fr)]">
-        <article className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="font-heading text-xl font-semibold text-slate-900">Needs you today</h2>
-          <p className="mt-2 text-sm text-slate-600">{needsYouDescription}</p>
+        <article className="rounded-2xl border border-border bg-white p-6 shadow-sm">
+          <h2 className="font-heading text-xl font-semibold text-ink">Needs you today</h2>
+          <p className="mt-2 text-sm text-secondary">{needsYouDescription}</p>
           <Link
             href="/review"
-            className="mt-5 inline-flex items-center justify-center rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+            className="mt-5 inline-flex items-center justify-center rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-deep shadow-sm transition hover:bg-primary-hover"
           >
             Open review queue
           </Link>
         </article>
 
-        <article className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="font-heading text-xl font-semibold text-slate-900">Course</h2>
-          <p className="mt-2 text-sm font-medium text-slate-700">{courseName}</p>
-          <p className="mt-1 text-sm text-slate-600">
+        <article className="rounded-2xl border border-border bg-white p-6 shadow-sm">
+          <h2 className="font-heading text-xl font-semibold text-ink">Course</h2>
+          <p className="mt-2 text-sm font-medium text-secondary">{courseName}</p>
+          <p className="mt-1 text-sm text-secondary">
             Open the assessment list when you want the full pipeline.
           </p>
           <Link
             href="/assessments"
-            className="mt-5 inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+            className="mt-5 inline-flex items-center justify-center rounded-xl border border-border bg-white px-4 py-2.5 text-sm font-semibold text-secondary shadow-sm transition hover:bg-bg"
           >
             View assessments
           </Link>
@@ -100,18 +100,18 @@ function PendingReviewRow({
   return (
     <li className="py-3 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-        <span className="font-mono font-medium text-[color:var(--x-ink,#111827)]">{request.studentId}</span>
-        <span className="font-medium text-[color:var(--x-ink,#111827)]">{request.questionNumber}</span>
-        <span className="text-[11px] text-slate-400">{fmtTime(request.submittedAt)}</span>
+        <span className="font-mono font-medium text-ink">{request.studentId}</span>
+        <span className="font-medium text-ink">{request.questionNumber}</span>
+        <span className="text-[11px] text-muted">{fmtTime(request.submittedAt)}</span>
       </div>
-      <p className="mt-1 text-sm text-[color:var(--x-secondary,#4b5563)]">{request.reason}</p>
+      <p className="mt-1 text-sm text-secondary">{request.reason}</p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <input
           type="text"
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder="Resolution note"
-          className="h-10 min-w-[12rem] flex-1 rounded-xl border border-[color:var(--x-border,#e4e7ef)] bg-white px-3 text-sm text-[color:var(--x-ink,#111827)] shadow-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--x-primary600,#4338ca)]/30"
+          className="h-10 min-w-[12rem] flex-1 rounded-xl border border-border bg-white px-3 text-sm text-ink shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-text/30"
         />
         <button
           type="button"
@@ -120,7 +120,7 @@ function PendingReviewRow({
             if (!trimmed) return;
             onResolve(request.id, trimmed);
           }}
-          className="inline-flex h-10 items-center justify-center rounded-xl bg-[color:var(--x-primary600,#4338ca)] px-5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition"
+          className="inline-flex h-10 items-center justify-center rounded-xl bg-primary px-5 text-sm font-semibold text-deep shadow-sm hover:bg-primary-hover transition"
         >
           Resolve
         </button>
@@ -408,17 +408,17 @@ export function TeacherAssessmentOverview() {
       <div className="space-y-2">
         <div className="flex flex-col gap-4">
           <div className="shrink-0">
-            <h1 className="font-heading text-3xl font-bold tracking-tight text-[color:var(--x-ink,#111827)]">
+            <h1 className="font-heading text-3xl font-bold tracking-tight text-ink">
               Assessments
             </h1>
-            <p className="mt-1 text-sm text-[color:var(--x-secondary,#4b5563)]">
+            <p className="mt-1 text-sm text-secondary">
               Object Oriented Programming · Level 2 Semester 1 · 2026
             </p>
           </div>
           <div className="min-w-0">
           <div className="teacher-action-band flex flex-wrap items-center gap-3 md:gap-4">
             <div className="flex w-full min-w-0 items-center gap-3 sm:w-auto">
-              <label className="flex min-w-0 flex-1 items-center gap-2 text-sm text-[color:var(--x-secondary,#4b5563)] sm:flex-none">
+              <label className="flex min-w-0 flex-1 items-center gap-2 text-sm text-secondary sm:flex-none">
                 <span className="font-medium whitespace-nowrap">Student id</span>
                 <input
                   type="text"
@@ -427,7 +427,7 @@ export function TeacherAssessmentOverview() {
                     clearReleaseMessage();
                     setReleaseStudentId(e.target.value);
                   }}
-                  className="h-12 w-full min-w-0 rounded-xl border border-[color:var(--x-border,#e4e7ef)] bg-white px-3 text-sm text-[color:var(--x-ink,#111827)] shadow-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--x-primary600,#4338ca)]/30 sm:w-32 sm:flex-none"
+                  className="h-12 w-full min-w-0 rounded-xl border border-border bg-white px-3 text-sm text-ink shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-text/30 sm:w-32 sm:flex-none"
                 />
               </label>
               <button
@@ -435,13 +435,13 @@ export function TeacherAssessmentOverview() {
                 onClick={handleRelease}
                 disabled={Boolean(releaseDisabledReason)}
                 title={releaseDisabledReason || undefined}
-                className="inline-flex h-12 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-[color:var(--x-primary600,#4338ca)] px-5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition disabled:opacity-50"
+                className="inline-flex h-12 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-primary px-5 text-sm font-semibold text-deep shadow-sm hover:bg-primary-hover transition disabled:opacity-50"
               >
                 Release
               </button>
             </div>
             <div className="flex w-full min-w-0 items-center gap-3 sm:w-auto">
-              <label className="flex min-w-0 flex-1 items-center gap-2 text-sm text-[color:var(--x-secondary,#4b5563)] sm:flex-none">
+              <label className="flex min-w-0 flex-1 items-center gap-2 text-sm text-secondary sm:flex-none">
                 <span className="font-medium whitespace-nowrap">New mark</span>
                 <input
                   type="number"
@@ -452,20 +452,20 @@ export function TeacherAssessmentOverview() {
                     clearReleaseMessage();
                     setNewReleasedMark(e.target.value);
                   }}
-                  className="h-12 w-full min-w-0 rounded-xl border border-[color:var(--x-border,#e4e7ef)] bg-white px-3 text-sm text-[color:var(--x-ink,#111827)] shadow-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--x-primary600,#4338ca)]/30 sm:w-24 sm:flex-none"
+                  className="h-12 w-full min-w-0 rounded-xl border border-border bg-white px-3 text-sm text-ink shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-text/30 sm:w-24 sm:flex-none"
                 />
               </label>
               <button
                 type="button"
                 onClick={handleReviseReleasedMark}
-                className="inline-flex h-12 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-[color:var(--x-primary600,#4338ca)] px-5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition"
+                className="inline-flex h-12 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-primary px-5 text-sm font-semibold text-deep shadow-sm hover:bg-primary-hover transition"
               >
                 Update released mark
               </button>
             </div>
             <Link
               href="/upload"
-              className="inline-flex h-12 w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[color:var(--x-primary600,#4338ca)] px-5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition sm:w-auto"
+              className="inline-flex h-12 w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-primary px-5 text-sm font-semibold text-deep shadow-sm hover:bg-primary-hover transition sm:w-auto"
             >
               <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path d="M12 4v16m8-8H4" strokeLinecap="round" strokeLinejoin="round" />
@@ -478,7 +478,7 @@ export function TeacherAssessmentOverview() {
           {(showReleaseDisabledHint || releaseMessage) && (
             <div className="space-y-2">
               {showReleaseDisabledHint && (
-                <p className="text-xs text-[color:var(--x-secondary,#4b5563)]" role="status">
+                <p className="text-xs text-secondary" role="status">
                   {releaseDisabledReason}
                 </p>
               )}
@@ -506,25 +506,25 @@ export function TeacherAssessmentOverview() {
           )}
         </div>
 
-      <div className="rounded-2xl border border-[color:var(--x-border,#e4e7ef)] bg-white p-6 shadow-sm">
+      <div className="rounded-2xl border border-border bg-white p-6 shadow-sm">
         <button
           type="button"
           aria-expanded={schemeOpen}
           aria-controls="marking-scheme-body"
           onClick={() => setSchemeOpen((open) => !open)}
-          className="flex w-full items-center justify-between gap-4 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--x-primary600,#4338ca)]/50 focus-visible:ring-offset-2"
+          className="flex w-full items-center justify-between gap-4 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-text/50 focus-visible:ring-offset-2"
         >
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-            <span className="font-heading text-lg font-semibold text-[color:var(--x-ink,#111827)]">
+            <span className="font-heading text-lg font-semibold text-ink">
               Marking scheme
             </span>
-            <span className="text-xs font-normal text-[color:var(--x-secondary,#4b5563)]">
+            <span className="text-xs font-normal text-secondary">
               {q1Criteria.length} criteria · {chosenCriterionStatusCount} of {q1Criteria.length} statuses chosen
             </span>
           </span>
           <svg
             viewBox="0 0 24 24"
-            className={`size-5 shrink-0 text-[color:var(--x-secondary,#4b5563)] transition-transform duration-200 ${schemeOpen ? "rotate-180" : ""}`}
+            className={`size-5 shrink-0 text-secondary transition-transform duration-200 ${schemeOpen ? "rotate-180" : ""}`}
             fill="none"
             stroke="currentColor"
             strokeWidth={2}
@@ -534,16 +534,16 @@ export function TeacherAssessmentOverview() {
         </button>
         <div id="marking-scheme-body" hidden={!schemeOpen}>
           {!approvedQ1Rubric ? (
-            <p className="mt-4 text-sm text-[color:var(--x-secondary,#4b5563)]">The marking scheme is not approved yet.</p>
+            <p className="mt-4 text-sm text-secondary">The marking scheme is not approved yet.</p>
           ) : (
-            <ul className="mt-4 divide-y divide-[color:var(--x-border,#e4e7ef)]">
+            <ul className="mt-4 divide-y divide-border">
               {q1Criteria.map((c) => {
                 const partialOptions = getPartialOptions(c);
                 const status = criterionStatus[c.id] ?? "";
                 return (
                 <li
                   key={c.id}
-                  className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0 text-sm text-[color:var(--x-ink,#111827)]"
+                  className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0 text-sm text-ink"
                 >
                   <span>
                     {c.description} · {c.maxMarks}
@@ -562,7 +562,7 @@ export function TeacherAssessmentOverview() {
                         });
                       }}
                       aria-label={`Status for criterion ${c.id}`}
-                      className="h-10 min-w-[10rem] rounded-xl border border-[color:var(--x-border,#e4e7ef)] bg-white px-3 text-sm text-[color:var(--x-ink,#111827)] shadow-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--x-primary600,#4338ca)]/30"
+                      className="h-10 min-w-[10rem] rounded-xl border border-border bg-white px-3 text-sm text-ink shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-text/30"
                     >
                       <option value="">Choose status</option>
                       <option value="COVERED">Covered</option>
@@ -570,12 +570,12 @@ export function TeacherAssessmentOverview() {
                       <option value="MISSING">Missing</option>
                     </select>
                     {!partialOptions.length && (
-                      <span className="max-w-64 text-xs text-[color:var(--x-secondary,#4b5563)]">
+                      <span className="max-w-64 text-xs text-secondary">
                         No partial mark defined in the approved scheme. Choose Covered or Missing.
                       </span>
                     )}
                     {status === "PARTIAL" && partialOptions.length > 0 && (
-                      <label className="flex flex-col gap-1 text-xs text-[color:var(--x-secondary,#4b5563)]">
+                      <label className="flex flex-col gap-1 text-xs text-secondary">
                         Partial mark
                         <select
                           value={partialMarks[c.id] === undefined ? "" : String(partialMarks[c.id])}
@@ -588,7 +588,7 @@ export function TeacherAssessmentOverview() {
                             }));
                           }}
                           aria-label={`Partial mark for criterion ${c.id}`}
-                          className="h-9 min-w-[10rem] rounded-xl border border-[color:var(--x-border,#e4e7ef)] bg-white px-3 text-sm text-[color:var(--x-ink,#111827)] shadow-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--x-primary600,#4338ca)]/30"
+                          className="h-9 min-w-[10rem] rounded-xl border border-border bg-white px-3 text-sm text-ink shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-text/30"
                         >
                           <option value="">Choose mark</option>
                           {partialOptions.map((mark) => (
@@ -606,14 +606,14 @@ export function TeacherAssessmentOverview() {
         </div>
       </div>
 
-      <div className="rounded-2xl border border-[color:var(--x-border,#e4e7ef)] bg-white p-6 shadow-sm">
-        <div className="font-heading text-lg font-semibold text-[color:var(--x-ink,#111827)]">
+      <div className="rounded-2xl border border-border bg-white p-6 shadow-sm">
+        <div className="font-heading text-lg font-semibold text-ink">
           Pending review requests
         </div>
         {pendingReviews.length === 0 ? (
-          <p className="mt-4 text-sm text-[color:var(--x-secondary,#4b5563)]">No pending review requests.</p>
+          <p className="mt-4 text-sm text-secondary">No pending review requests.</p>
         ) : (
-          <ul className="mt-4 divide-y divide-[color:var(--x-border,#e4e7ef)]">
+          <ul className="mt-4 divide-y divide-border">
             {pendingReviews.map((r) => (
               <PendingReviewRow
                 key={r.id}
@@ -626,9 +626,9 @@ export function TeacherAssessmentOverview() {
       </div>
 
       {/* 5-Stage Pipeline Progress Card (Figma 121:2306) */}
-      <div className="rounded-2xl border border-[color:var(--x-border,#e4e7ef)] bg-white p-6 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[color:var(--x-border,#e4e7ef)] pb-4">
-          <div className="font-heading text-lg font-semibold text-[color:var(--x-ink,#111827)]">
+      <div className="rounded-2xl border border-border bg-white p-6 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
+          <div className="font-heading text-lg font-semibold text-ink">
             Progress
           </div>
         </div>
@@ -646,10 +646,10 @@ export function TeacherAssessmentOverview() {
                 <div
                   className={`flex size-10 items-center justify-center rounded-full transition group-hover:scale-105 ${
                     st.isCompleted
-                      ? "bg-[color:var(--x-primary100,#e0e3ff)] text-[color:var(--x-primary700,#3730a3)]"
+                      ? "bg-mint text-primary-text"
                       : st.isActive
-                      ? "bg-[color:var(--x-primary100,#e0e3ff)] text-[color:var(--x-primary700,#3730a3)] ring-2 ring-[color:var(--x-primary700,#3730a3)] ring-offset-2"
-                      : "bg-slate-100 text-slate-400 border border-slate-200"
+                      ? "bg-mint text-primary-text ring-2 ring-primary-text ring-offset-2"
+                      : "bg-primary-tint text-muted border border-border"
                   }`}
                 >
                   {st.isCompleted ? (
@@ -663,10 +663,10 @@ export function TeacherAssessmentOverview() {
                 <span
                   className={`text-sm ${
                     st.isActive
-                      ? "font-semibold text-[color:var(--x-primary700,#3730a3)]"
+                      ? "font-semibold text-primary-text"
                       : st.isCompleted
-                      ? "font-medium text-[color:var(--x-secondary,#4b5563)] group-hover:text-[color:var(--x-primary700,#3730a3)]"
-                      : "font-normal text-slate-400"
+                      ? "font-medium text-secondary group-hover:text-primary-text"
+                      : "font-normal text-muted"
                   }`}
                 >
                   {st.name}
@@ -680,52 +680,52 @@ export function TeacherAssessmentOverview() {
       {/* Assessment Totals Stat Cards (Figma 121:2307) */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {/* Card 1: All assessments */}
-        <div className="flex flex-col gap-3 rounded-2xl border border-[color:var(--x-border,#e4e7ef)] bg-white p-6 shadow-sm">
+        <div className="flex flex-col gap-3 rounded-2xl border border-border bg-white p-6 shadow-sm">
           <div className="flex items-center gap-3">
-            <div className="flex size-6 items-center justify-center text-[color:var(--x-secondary,#4b5563)]">
+            <div className="flex size-6 items-center justify-center text-secondary">
               <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </div>
-            <span className="text-sm font-normal text-[color:var(--x-secondary,#4b5563)]">
+            <span className="text-sm font-normal text-secondary">
               All assessments
             </span>
           </div>
-          <div className="font-heading text-4xl font-bold text-[color:var(--x-ink,#111827)]">
+          <div className="font-heading text-4xl font-bold text-ink">
             {assessmentRows.length}
           </div>
         </div>
 
         {/* Card 2: Active */}
-        <div className="flex flex-col gap-3 rounded-2xl border border-[color:var(--x-border,#e4e7ef)] bg-white p-6 shadow-sm">
+        <div className="flex flex-col gap-3 rounded-2xl border border-border bg-white p-6 shadow-sm">
           <div className="flex items-center gap-3">
             <div className="flex size-6 items-center justify-center text-amber-600">
               <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </div>
-            <span className="text-sm font-normal text-[color:var(--x-secondary,#4b5563)]">
+            <span className="text-sm font-normal text-secondary">
               Active / In progress
             </span>
           </div>
-          <div className="font-heading text-4xl font-bold text-[color:var(--x-ink,#111827)]">
+          <div className="font-heading text-4xl font-bold text-ink">
             {activeCount}
           </div>
         </div>
 
         {/* Card 3: Released */}
-        <div className="flex flex-col gap-3 rounded-2xl border border-[color:var(--x-border,#e4e7ef)] bg-white p-6 shadow-sm">
+        <div className="flex flex-col gap-3 rounded-2xl border border-border bg-white p-6 shadow-sm">
           <div className="flex items-center gap-3">
             <div className="flex size-6 items-center justify-center text-emerald-600">
               <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </div>
-            <span className="text-sm font-normal text-[color:var(--x-secondary,#4b5563)]">
+            <span className="text-sm font-normal text-secondary">
               Released
             </span>
           </div>
-          <div className="font-heading text-4xl font-bold text-[color:var(--x-ink,#111827)]">
+          <div className="font-heading text-4xl font-bold text-ink">
             {releasedCount}
           </div>
         </div>
@@ -733,20 +733,20 @@ export function TeacherAssessmentOverview() {
 
       {/* Warning Alert Banner - only shown when answers actually need review */}
       {awaitingReviewCount > 0 && (
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl bg-[color:var(--x-warningTint,#fef3c7)] p-5 border border-amber-200">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-2xl bg-warning-tint p-5 border border-amber-200">
           <div className="flex items-center gap-3">
             <div className="flex size-6 shrink-0 items-center justify-center text-amber-700">
               <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth={2}>
                 <path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
             </div>
-            <p className="text-sm font-medium text-[color:var(--x-ink,#111827)]">
+            <p className="text-sm font-medium text-ink">
               {assessment.title || "Mid-semester assessment"}: {awaitingReviewCount} answer{awaitingReviewCount > 1 ? "s" : ""} need your decision before results can be released.
             </p>
           </div>
           <Link
             href="/review"
-            className="shrink-0 text-sm font-semibold text-[color:var(--x-primary700,#3730a3)] hover:underline"
+            className="shrink-0 text-sm font-semibold text-primary-text hover:underline"
           >
             Open review queue →
           </Link>
@@ -754,13 +754,13 @@ export function TeacherAssessmentOverview() {
       )}
 
       {/* Filter Tabs (Figma 121:2312) */}
-      <div className="flex items-center gap-2 border-b border-[color:var(--x-border,#e4e7ef)] pb-2">
+      <div className="flex items-center gap-2 border-b border-border pb-2">
         <button
           onClick={() => setActiveTab("ALL")}
           className={`h-11 rounded-xl px-4 text-sm font-semibold transition ${
             activeTab === "ALL"
-              ? "bg-[color:var(--x-primary100,#e0e3ff)] text-[color:var(--x-primary700,#3730a3)]"
-              : "text-[color:var(--x-secondary,#4b5563)] hover:bg-slate-100"
+              ? "bg-mint text-primary-text"
+              : "text-secondary hover:bg-primary-tint"
           }`}
         >
           All assessments ({assessmentRows.length})
@@ -769,8 +769,8 @@ export function TeacherAssessmentOverview() {
           onClick={() => setActiveTab("ACTIVE")}
           className={`h-11 rounded-xl px-4 text-sm font-semibold transition ${
             activeTab === "ACTIVE"
-              ? "bg-[color:var(--x-primary100,#e0e3ff)] text-[color:var(--x-primary700,#3730a3)]"
-              : "text-[color:var(--x-secondary,#4b5563)] hover:bg-slate-100"
+              ? "bg-mint text-primary-text"
+              : "text-secondary hover:bg-primary-tint"
           }`}
         >
           Active ({activeCount})
@@ -779,8 +779,8 @@ export function TeacherAssessmentOverview() {
           onClick={() => setActiveTab("RELEASED")}
           className={`h-11 rounded-xl px-4 text-sm font-semibold transition ${
             activeTab === "RELEASED"
-              ? "bg-[color:var(--x-primary100,#e0e3ff)] text-[color:var(--x-primary700,#3730a3)]"
-              : "text-[color:var(--x-secondary,#4b5563)] hover:bg-slate-100"
+              ? "bg-mint text-primary-text"
+              : "text-secondary hover:bg-primary-tint"
           }`}
         >
           Released ({releasedCount})
@@ -788,10 +788,10 @@ export function TeacherAssessmentOverview() {
       </div>
 
       {/* Assessment List Table Card (Figma 121:2316) */}
-      <div className="overflow-hidden rounded-2xl border border-[color:var(--x-border,#e4e7ef)] bg-white shadow-sm">
+      <div className="overflow-hidden rounded-2xl border border-border bg-white shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-[color:var(--x-border,#e4e7ef)] bg-slate-50/70 text-xs font-normal text-[color:var(--x-secondary,#4b5563)]">
+            <thead className="border-b border-border bg-bg/70 text-xs font-normal text-secondary">
               <tr>
                 <th className="px-6 py-3.5">Assessment</th>
                 <th className="px-4 py-3.5">Scripts</th>
@@ -800,46 +800,46 @@ export function TeacherAssessmentOverview() {
                 <th className="px-6 py-3.5 text-right">Next action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[color:var(--x-border,#e4e7ef)]">
+            <tbody className="divide-y divide-border">
               {visibleAssessments.map((row) => (
-                <tr key={row.id} className="hover:bg-slate-50/50 transition">
+                <tr key={row.id} className="hover:bg-bg/50 transition">
                   <td className="px-6 py-4">
-                    <div className="font-semibold text-[color:var(--x-ink,#111827)]">{row.name}</div>
-                    <div className="text-xs text-[color:var(--x-secondary,#4b5563)]">{row.course}</div>
+                    <div className="font-semibold text-ink">{row.name}</div>
+                    <div className="text-xs text-secondary">{row.course}</div>
                   </td>
                   <td className="px-4 py-4">
-                    <div className="font-mono text-sm text-[color:var(--x-ink,#111827)]">{row.scriptsProgress}</div>
-                    <div className="mt-1.5 h-2 w-32 overflow-hidden rounded-full bg-[color:var(--x-border,#e4e7ef)]">
+                    <div className="font-mono text-sm text-ink">{row.scriptsProgress}</div>
+                    <div className="mt-1.5 h-2 w-32 overflow-hidden rounded-full bg-border">
                       <div
-                        className="h-full rounded-full bg-[color:var(--x-primary600,#4338ca)] transition-all"
+                        className="h-full rounded-full bg-primary transition-all"
                         style={{ width: `${row.progressPct}%` }}
                       />
                     </div>
                   </td>
-                  <td className="px-4 py-4 text-xs text-[color:var(--x-secondary,#4b5563)]">
+                  <td className="px-4 py-4 text-xs text-secondary">
                     {row.updated}
                   </td>
                   <td className="px-4 py-4">
                     {row.status === "Needs review" && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[color:var(--x-warningTint,#fef3c7)] px-2.5 py-1 text-xs font-semibold text-[color:var(--x-ink,#111827)]">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-warning-tint px-2.5 py-1 text-xs font-semibold text-ink">
                         <span className="size-2 rounded-full bg-amber-500" />
                         Needs review
                       </span>
                     )}
                     {row.status === "Preparing scripts" && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[color:var(--x-bg,#f5f6fa)] px-2.5 py-1 text-xs font-semibold text-[color:var(--x-ink,#111827)]">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-bg px-2.5 py-1 text-xs font-semibold text-ink">
                         <span className="size-2 rounded-full bg-slate-400" />
                         Preparing scripts
                       </span>
                     )}
                     {row.status === "Draft" && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[color:var(--x-bg,#f5f6fa)] px-2.5 py-1 text-xs font-semibold text-[color:var(--x-ink,#111827)]">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-bg px-2.5 py-1 text-xs font-semibold text-ink">
                         <span className="size-2 rounded-full bg-slate-400" />
                         Draft
                       </span>
                     )}
                     {row.status === "Released" && (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[color:var(--x-Moderatortint,#d1fae5)] px-2.5 py-1 text-xs font-semibold text-[color:var(--x-ink,#111827)]">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
                         <span className="size-2 rounded-full bg-emerald-500" />
                         Released
                       </span>
@@ -848,7 +848,7 @@ export function TeacherAssessmentOverview() {
                   <td className="px-6 py-4 text-right">
                     <Link
                       href={row.actionHref}
-                      className="inline-flex h-9 items-center justify-center rounded-xl border border-[color:var(--x-border,#e4e7ef)] bg-white px-4 text-xs font-semibold text-[color:var(--x-primary700,#3730a3)] shadow-sm hover:bg-slate-50 transition"
+                      className="inline-flex h-9 items-center justify-center rounded-xl border border-border bg-white px-4 text-xs font-semibold text-primary-text shadow-sm hover:bg-bg transition"
                     >
                       {row.actionText}
                     </Link>
@@ -861,19 +861,19 @@ export function TeacherAssessmentOverview() {
       </div>
 
       {/* Uploaded Scripts Roster Section */}
-      <div className="rounded-2xl border border-[color:var(--x-border,#e4e7ef)] bg-white p-6 shadow-sm">
-        <div className="flex items-center justify-between border-b border-[color:var(--x-border,#e4e7ef)] pb-4">
+      <div className="rounded-2xl border border-border bg-white p-6 shadow-sm">
+        <div className="flex items-center justify-between border-b border-border pb-4">
           <div>
-            <h2 className="font-heading text-lg font-semibold text-[color:var(--x-ink,#111827)]">
+            <h2 className="font-heading text-lg font-semibold text-ink">
               Current Assessment Scripts ({scripts.length})
             </h2>
-            <p className="text-xs text-[color:var(--x-secondary,#4b5563)]">
+            <p className="text-xs text-secondary">
               Scripts uploaded for {assessment.title || "Mid-semester assessment"}
             </p>
           </div>
           <Link
             href="/upload"
-            className="rounded-xl border border-[color:var(--x-border,#e4e7ef)] px-3.5 py-1.5 text-xs font-semibold text-[color:var(--x-primary700,#3730a3)] hover:bg-slate-50"
+            className="rounded-xl border border-border px-3.5 py-1.5 text-xs font-semibold text-primary-text hover:bg-bg"
           >
             + Upload more
           </Link>
@@ -881,7 +881,7 @@ export function TeacherAssessmentOverview() {
 
         <div className="mt-4 overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-xs text-[color:var(--x-secondary,#4b5563)]">
+            <thead className="bg-bg text-xs text-secondary">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Script Code</th>
                 <th className="px-3 py-2.5 font-medium">Pages</th>
@@ -890,10 +890,10 @@ export function TeacherAssessmentOverview() {
                 <th className="px-4 py-2.5 text-right font-medium">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[color:var(--x-border,#e4e7ef)]">
+            <tbody className="divide-y divide-border">
               {scripts.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-xs text-slate-500">
+                  <td colSpan={5} className="px-4 py-8 text-center text-xs text-muted">
                     No scripts uploaded yet. Click &ldquo;+ Upload more&rdquo; to add student handwritten papers.
                   </td>
                 </tr>
@@ -904,26 +904,26 @@ export function TeacherAssessmentOverview() {
                   const approved = ans.filter((a) => a.routingStatus !== "NEEDS_REVIEW").length;
                   const answersCol = ans.length ? `${approved} / ${ans.length}` : "—";
                   return (
-                    <tr key={s.id} className="hover:bg-slate-50/60">
+                    <tr key={s.id} className="hover:bg-bg/60">
                       <td className="px-4 py-3">
-                        <div className="font-mono text-xs font-semibold text-[color:var(--x-ink,#111827)]">
+                        <div className="font-mono text-xs font-semibold text-ink">
                           {s.pseudonymousCode}
                         </div>
-                        <div className="text-[11px] text-slate-400">{fmtTime(s.uploadedAt)}</div>
+                        <div className="text-[11px] text-muted">{fmtTime(s.uploadedAt)}</div>
                       </td>
-                      <td className="px-3 py-3 text-xs text-[color:var(--x-secondary,#4b5563)]">
+                      <td className="px-3 py-3 text-xs text-secondary">
                         {orderedImages(s).length} pages
                       </td>
                       <td className="px-3 py-3">
                         <Badge tone={status.tone}>{status.label}</Badge>
                       </td>
-                      <td className="px-3 py-3 font-mono text-xs text-slate-600">
+                      <td className="px-3 py-3 font-mono text-xs text-secondary">
                         {answersCol}
                       </td>
                       <td className="px-4 py-3 text-right">
                         <Link
                           href={`/scripts/${s.id}`}
-                          className="text-xs font-semibold text-[color:var(--x-primary700,#3730a3)] hover:underline"
+                          className="text-xs font-semibold text-primary-text hover:underline"
                         >
                           Approve transcript →
                         </Link>

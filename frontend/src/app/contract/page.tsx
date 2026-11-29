@@ -138,22 +138,22 @@ export default function ContractPage() {
             sub="Select an extracted answer to inspect its Module 1 → Module 2 handoff"
           />
           {state.answers.length === 0 ? (
-            <div className="p-6 text-xs text-slate-500 space-y-2">
-              <p className="font-semibold text-slate-700">No extracted answers yet.</p>
+            <div className="p-6 text-xs text-muted space-y-2">
+              <p className="font-semibold text-secondary">No extracted answers yet.</p>
               <p>
                 Upload a script in{" "}
-                <Link href="/upload" className="text-indigo-600 underline font-medium">
+                <Link href="/upload" className="text-primary-text underline font-medium">
                   Upload
                 </Link>{" "}
                 and extract answers in{" "}
-                <Link href="/scripts" className="text-indigo-600 underline font-medium">
+                <Link href="/scripts" className="text-primary-text underline font-medium">
                   Scripts
                 </Link>{" "}
                 to generate `AnswerReady` records.
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-border">
               {state.answers.map((a) => {
                 const sc = state.scripts.find((s) => s.id === a.scriptId);
                 const q = state.assessment.questions.find((qq) => qq.id === a.questionId);
@@ -165,10 +165,10 @@ export default function ContractPage() {
                     type="button"
                     onClick={() => setSelectedAnswerId(a.id)}
                     className={`flex w-full items-center justify-between px-5 py-3 text-left text-sm transition cursor-pointer ${
-                      isSel ? "bg-indigo-50/80 font-medium" : "hover:bg-slate-50"
+                      isSel ? "bg-primary-tint/80 font-medium" : "hover:bg-bg"
                     }`}
                   >
-                    <span className="font-mono text-xs font-semibold text-slate-900">
+                    <span className="font-mono text-xs font-semibold text-ink">
                       {sc?.pseudonymousCode ?? a.scriptId} · {q?.number ?? a.questionId.toUpperCase()} (v{a.activeVersion})
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -229,7 +229,7 @@ export default function ContractPage() {
                     </Alert>
                   )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-bg px-3.5 py-2.5 text-xs">
                     <div className="flex items-center gap-2">
                       {validationState.status === "valid" && (
                         <Badge tone="green">Pydantic v2 Validated</Badge>
@@ -240,7 +240,7 @@ export default function ContractPage() {
                       {validationState.status === "invalid" && (
                         <Badge tone="red">Validation Failed</Badge>
                       )}
-                      <span className="text-slate-700">
+                      <span className="text-secondary">
                         {validationState.message || "Checking FastAPI AnswerReadySchema (extra='forbid')…"}
                       </span>
                     </div>
@@ -249,9 +249,9 @@ export default function ContractPage() {
                     </Button>
                   </div>
 
-                  <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-3.5 space-y-1.5">
+                  <div className="rounded-lg border border-border bg-primary-tint/60 p-3.5 space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-indigo-950">
+                      <span className="text-xs font-semibold text-ink">
                         NFR-04 Delimited Model Input (Untrusted Answer Guardrail)
                       </span>
                       <Badge tone="indigo">XML Delimited</Badge>
@@ -265,20 +265,20 @@ export default function ContractPage() {
                   </pre>
                 </>
               ) : selected?.routingStatus === "MANUAL_MARKING" ? (
-                <div className="text-xs text-slate-600">
+                <div className="text-xs text-secondary">
                   This answer was routed to <strong>Manual Marking</strong>, so Module 1 withholds the{" "}
                   <code>AnswerReady</code> AI evaluation contract by design.
                 </div>
               ) : selected?.routingStatus === "NOT_ATTEMPTED" ? (
-                <div className="text-xs text-slate-600">
+                <div className="text-xs text-secondary">
                   This question was confirmed as <strong>Not Attempted</strong>, so no AI evaluation contract is emitted.
                 </div>
               ) : (
-                <div className="text-xs text-slate-500">
+                <div className="text-xs text-muted">
                   Approve the transcript in{" "}
                   <Link
                     href={selected ? `/review?script=${selected.scriptId}` : "/review"}
-                    className="text-indigo-600 underline font-medium"
+                    className="text-primary-text underline font-medium"
                   >
                     Review queue
                   </Link>{" "}
@@ -305,9 +305,9 @@ export default function ContractPage() {
                 const appR = selected ? state.rubrics.find((r) => r.questionId === selected.questionId && r.approved) : null;
                 if (!appR) {
                   return (
-                    <div className="text-xs text-slate-500">
+                    <div className="text-xs text-muted">
                       No approved rubric version for this question yet. Go to{" "}
-                      <Link href="/rubric" className="text-indigo-600 underline font-medium">
+                      <Link href="/rubric" className="text-primary-text underline font-medium">
                         Marking scheme
                       </Link>{" "}
                       to define and approve criteria.
