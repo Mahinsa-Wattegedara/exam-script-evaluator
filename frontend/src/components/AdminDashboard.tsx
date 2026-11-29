@@ -2,6 +2,7 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Alert, Button, Modal } from "@/components/ui";
+import { AdminAgentDemo } from "@/components/AdminAgentDemo";
 import { formatBytes } from "@/lib/image-utils";
 import { useStore } from "@/lib/store";
 import type { DemoAccount, RuntimeSettings } from "@/lib/types";
@@ -317,6 +318,8 @@ function AdminDashboardContent() {
             </button>
           </div>
         </div>
+
+        <AdminAgentDemo />
       </div>
     );
   }
