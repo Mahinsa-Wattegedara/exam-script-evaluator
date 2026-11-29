@@ -16,20 +16,39 @@ from app.services.structured_extractor import _resolve_env_var
 DEFAULT_RESEND_FROM = "ScriptX Security <onboarding@resend.dev>"
 
 
+def _normalize_origin(raw: str) -> str | None:
+    """Extracts a clean `scheme://host[:port]` origin from a URL string."""
+    parsed = urlparse((raw or "").strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or not host:
+        return None
+    port_part = f":{parsed.port}" if parsed.port else ""
+    return f"{parsed.scheme}://{host}{port_part}"
+
+
+def _is_allowed_frontend_host(host: str) -> bool:
+    """Allows local dev hosts and deployed `.vercel.app` origins while blocking Vercel dashboard hosts."""
+    normalized = (host or "").lower()
+    if normalized in ("vercel.com", "www.vercel.com"):
+        return False
+    return normalized in ("localhost", "127.0.0.1") or normalized.endswith(".vercel.app")
+
+
 def resolve_reset_base_url(client_origin: str | None = None) -> str:
     """Resolves a safe frontend origin for password-reset links (prevents host-header poisoning)."""
-    configured = (_resolve_env_var("FRONTEND_URL") or _resolve_env_var("FRONTEND_ORIGIN") or "").strip().rstrip("/")
+    configured = (_resolve_env_var("FRONTEND_URL") or _resolve_env_var("FRONTEND_ORIGIN") or "").strip()
     if configured and configured != "*":
-        return configured.split(",")[0].strip().rstrip("/")
+        first_entry = configured.split(",")[0].strip()
+        origin = _normalize_origin(first_entry)
+        if origin:
+            host = (urlparse(origin).hostname or "").lower()
+            if host not in ("vercel.com", "www.vercel.com"):
+                return origin
 
     if client_origin:
-        parsed = urlparse(client_origin.strip())
-        host = (parsed.hostname or "").lower()
-        if parsed.scheme in ("http", "https") and (
-            host in ("localhost", "127.0.0.1") or host.endswith(".vercel.app")
-        ):
-            port_part = f":{parsed.port}" if parsed.port else ""
-            return f"{parsed.scheme}://{host}{port_part}"
+        origin = _normalize_origin(client_origin)
+        if origin and _is_allowed_frontend_host(urlparse(origin).hostname or ""):
+            return origin
 
     return "http://localhost:3000"
 
