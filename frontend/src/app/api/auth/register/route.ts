@@ -13,8 +13,6 @@ export async function POST(req: Request) {
       password?: string;
       role?: UserRole;
       displayName?: string;
-      studentId?: string;
-      pseudonymousCode?: string;
     };
 
     const username = body.username?.trim() ?? "";
@@ -46,8 +44,6 @@ export async function POST(req: Request) {
         password,
         role,
         displayName,
-        studentId: role === "STUDENT" ? body.studentId?.trim() || username : undefined,
-        pseudonymousCode: body.pseudonymousCode?.trim(),
       }),
       signal: AbortSignal.timeout(15000),
     });
@@ -62,7 +58,7 @@ export async function POST(req: Request) {
     if (!backendRes.ok || !data.ok || !data.user || !data.token) {
       return NextResponse.json(
         { ok: false, error: data.error || "Could not create user." },
-        { status: backendRes.status === 400 ? 400 : 502 },
+        { status: backendRes.status === 400 || backendRes.status === 403 ? backendRes.status : 502 },
       );
     }
 

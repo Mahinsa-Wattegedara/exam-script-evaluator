@@ -96,6 +96,89 @@ class ScriptStorageRepository:
         )).json()
         return rows[0] if rows else None
 
+    async def _verify_assessment_ownership(self, assessment_id: str, username: str) -> None:
+        """
+        If assessment_id already exists in public.assessments, verifies that its
+        teacher_id matches the active authenticated teacher. Allows uploads when
+        no assessments row exists yet (e.g., pre-approval demo assessment IDs).
+        Fails closed (503) on unexpected PostgREST or network errors.
+        """
+        try:
+            asm_res = await self.client.request(
+                "GET",
+                self.rest + "/assessments",
+                headers=self.headers,
+                params={
+                    "assessment_id": f"eq.{assessment_id}",
+                    "select": "assessment_id,teacher_id",
+                },
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(503, "Supabase is unavailable (assessment ownership lookup). Retry shortly.") from exc
+
+        if asm_res.status_code >= 400:
+            try:
+                body = asm_res.json()
+            except ValueError:
+                body = {}
+            code = str(body.get("code") or body.get("error") or "")
+            if code in ("PGRST202", "PGRST204", "PGRST205", "42P01", "42703"):
+                raise HTTPException(503, MIGRATION_HINT)
+            raise HTTPException(503, "Could not verify assessment ownership.")
+
+        try:
+            asm_rows = asm_res.json()
+        except ValueError as exc:
+            raise HTTPException(503, "Could not verify assessment ownership.") from exc
+
+        if not isinstance(asm_rows, list) or not asm_rows:
+            return
+
+        matching_asm = [
+            row for row in asm_rows
+            if isinstance(row, dict) and (row.get("assessment_id") is None or row.get("assessment_id") == assessment_id)
+        ]
+        if not matching_asm:
+            return
+
+        owner_teacher_id = matching_asm[0].get("teacher_id")
+
+        try:
+            user_res = await self.client.request(
+                "GET",
+                self.rest + "/app_users",
+                headers=self.headers,
+                params={
+                    "username": f"eq.{username}",
+                    "is_active": "eq.true",
+                    "select": "user_id,username",
+                },
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(503, "Supabase is unavailable (teacher ownership lookup). Retry shortly.") from exc
+
+        if user_res.status_code >= 400:
+            raise HTTPException(503, "Could not verify teacher identity.")
+
+        try:
+            user_rows = user_res.json()
+        except ValueError as exc:
+            raise HTTPException(503, "Could not verify teacher identity.") from exc
+
+        if not isinstance(user_rows, list) or not user_rows:
+            raise HTTPException(403, "An active teacher account is required.")
+
+        matching_users = [
+            row for row in user_rows
+            if isinstance(row, dict) and (row.get("username") is None or row.get("username") == username)
+        ]
+        if not matching_users:
+            raise HTTPException(403, "An active teacher account is required.")
+
+        teacher_user_id = matching_users[0].get("user_id")
+        if not owner_teacher_id or teacher_user_id != owner_teacher_id:
+            raise HTTPException(403, "You do not own this assessment.")
+
     # --------------------------------------------------------------- teacher ops
     async def upload_masked(self, script_code: str, image_id: str, username: str, payload: MaskedImageUploadRequest) -> StoredImageResponse:
         raw = decode_and_verify_image(payload.mimeType, payload.base64Data)
@@ -107,6 +190,25 @@ class ScriptStorageRepository:
                 raise HTTPException(403, "Only the uploading teacher can replace this script image.")
             if previous.get("script_code") != script_code:
                 raise HTTPException(409, "Image ID already belongs to a different script.")
+            if previous.get("assessment_id") != payload.assessmentId:
+                raise HTTPException(409, "Image ID already belongs to a different assessment.")
+
+        script_rows = (await self._call(
+            "GET",
+            self.rest + "/module1_script_files",
+            what="script ownership lookup",
+            params={
+                "script_code": f"eq.{script_code}",
+                "select": "image_id,assessment_id,script_code,uploaded_by_username",
+            },
+        )).json()
+        if any(
+            row.get("script_code") == script_code and row.get("uploaded_by_username") != username
+            for row in (script_rows if isinstance(script_rows, list) else [])
+        ):
+            raise HTTPException(403, "Only the uploading teacher can add images to this script.")
+
+        await self._verify_assessment_ownership(payload.assessmentId, username)
 
         await self._call(
             "POST", f"{self.storage}/object/{BUCKET}/{quote(path)}", what="upload",

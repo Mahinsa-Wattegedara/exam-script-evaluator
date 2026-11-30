@@ -31,9 +31,21 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
             side_effect=lambda key: "https://storage.example" if key == "SUPABASE_URL" else "test-service-key",
         )
         self.config.start()
+        async def _active_user(user):
+            return True, user, 200, None
+        self.active_auth = patch("app.services.supabase_auth.verify_active_session_user", side_effect=_active_user)
+        self.active_auth.start()
         self.objects: dict[str, bytes] = {}
         self.index_rows: dict[str, dict] = {}
         self.purges: list[dict] = []
+        self.assessments: dict[str, dict] = {}
+        self.users: dict[str, dict] = {
+            "user-one": {"user_id": "uid-user-one", "username": "user-one", "is_active": True},
+            "teacher.01": {"user_id": "uid-teacher-01", "username": "teacher.01", "is_active": True},
+            "teacher.02": {"user_id": "uid-teacher-02", "username": "teacher.02", "is_active": True},
+            "dr.silva": {"user_id": "uid-silva", "username": "dr.silva", "is_active": True},
+        }
+        self.assessment_error_status: int | None = None
         self.transport = httpx.MockTransport(self.handle_supabase)
 
         async def test_repo():
@@ -47,6 +59,7 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.client.aclose()
         app.dependency_overrides.clear()
+        self.active_auth.stop()
         self.config.stop()
         self.env.stop()
 
@@ -92,6 +105,10 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
                     key = eq_id[3:]
                     row = self.index_rows.get(key)
                     return httpx.Response(200, json=[row] if row else [])
+                eq_script = request.url.params.get("script_code")
+                if eq_script and eq_script.startswith("eq."):
+                    sc = eq_script[3:]
+                    return httpx.Response(200, json=[r for r in self.index_rows.values() if r.get("script_code") == sc])
                 return httpx.Response(200, json=list(self.index_rows.values()))
             if request.method == "POST":
                 row = json.loads(request.content)
@@ -119,6 +136,22 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
             if request.method == "POST":
                 self.purges.append(json.loads(request.content))
                 return httpx.Response(201)
+        if path == "/rest/v1/assessments" and request.method == "GET":
+            if self.assessment_error_status is not None:
+                return httpx.Response(self.assessment_error_status, json={"message": "Database error"})
+            eq_asm = request.url.params.get("assessment_id")
+            if eq_asm and eq_asm.startswith("eq."):
+                row = self.assessments.get(eq_asm[3:])
+                return httpx.Response(200, json=[dict(row)] if row else [])
+            return httpx.Response(200, json=list(self.assessments.values()))
+        if path == "/rest/v1/app_users" and request.method == "GET":
+            eq_user = request.url.params.get("username")
+            if eq_user and eq_user.startswith("eq."):
+                row = self.users.get(eq_user[3:])
+                if row and row.get("is_active", True):
+                    return httpx.Response(200, json=[dict(row)])
+                return httpx.Response(200, json=[])
+            return httpx.Response(200, json=list(self.users.values()))
         return httpx.Response(404, json={"message": f"Unexpected {request.method} {path}"})
 
     async def test_teacher_upload_signed_url_and_delete(self):
@@ -175,6 +208,8 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
         # Unauthenticated rejected
         res = await self.client.get("/api/v1/admin/storage/summary")
         self.assertEqual(res.status_code, 401)
+        res_purge = await self.client.get("/api/v1/module1/storage/purge-status")
+        self.assertEqual(res_purge.status_code, 401)
 
         # Teacher cannot view admin summary or purge
         res = await self.client.get("/api/v1/admin/storage/summary", headers=self.token("TEACHER"))
@@ -204,7 +239,10 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(res.status_code, 200)
 
-        before_status = await self.client.get("/api/v1/module1/storage/purge-status")
+        before_status = await self.client.get(
+            "/api/v1/module1/storage/purge-status",
+            headers=self.token("TEACHER", "teacher.01"),
+        )
         self.assertEqual(before_status.status_code, 200)
         self.assertIsNone(before_status.json()["lastPurgeAt"])
 
@@ -246,7 +284,10 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(adata["lastPurgeBy"], "admin.01")
 
         # Cross-browser purge-status reflects latest purge timestamp
-        after_status = await self.client.get("/api/v1/module1/storage/purge-status")
+        after_status = await self.client.get(
+            "/api/v1/module1/storage/purge-status",
+            headers=self.token("TEACHER", "teacher.01"),
+        )
         self.assertEqual(after_status.status_code, 200)
         self.assertEqual(after_status.json()["lastPurgeAt"], pdata["purgedAt"])
 
@@ -305,6 +346,75 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(other_put.status_code, 403)
 
+        # Another teacher cannot upload a NEW image_id under teacher.01's script_code
+        other_new_img = await self.client.put(
+            "/api/v1/module1/scripts/SCR-1234/images/img-2/masked",
+            json=payload,
+            headers=self.token("TEACHER", "teacher.02"),
+        )
+        self.assertEqual(other_new_img.status_code, 403)
+
+        # Same teacher cannot move an existing image_id to a different assessmentId
+        wrong_asm_put = await self.client.put(
+            "/api/v1/module1/scripts/SCR-1234/images/img-1/masked",
+            json={**payload, "assessmentId": "asm-other-2"},
+            headers=self.token("TEACHER", "teacher.01"),
+        )
+        self.assertEqual(wrong_asm_put.status_code, 409)
+
         # Original object and index record must remain intact
         self.assertIn("asm-oop-1/SCR-1234/img-1.jpg", self.objects)
         self.assertIn("img-1", self.index_rows)
+        self.assertNotIn("img-2", self.index_rows)
+
+    async def test_existing_assessment_ownership_enforced_on_masked_upload(self):
+        self.assessments["asm-owned-by-silva"] = {
+            "assessment_id": "asm-owned-by-silva",
+            "teacher_id": "uid-silva",
+        }
+        payload = {
+            "assessmentId": "asm-owned-by-silva",
+            "pageNumber": 1,
+            "maskStatus": "MASKED",
+            "mimeType": "image/jpeg",
+            "base64Data": self.jpeg_b64,
+        }
+
+        # Another teacher cannot upload a brand-new script/image into dr.silva's existing assessment
+        other_res = await self.client.put(
+            "/api/v1/module1/scripts/SCR-T2NEW/images/img-t2new/masked",
+            json=payload,
+            headers=self.token("TEACHER", "teacher.02"),
+        )
+        self.assertEqual(other_res.status_code, 403)
+        self.assertNotIn("img-t2new", self.index_rows)
+        self.assertEqual(self.objects, {})
+
+        # Owning teacher succeeds
+        owner_res = await self.client.put(
+            "/api/v1/module1/scripts/SCR-SILVA/images/img-silva/masked",
+            json=payload,
+            headers=self.token("TEACHER", "dr.silva"),
+        )
+        self.assertEqual(owner_res.status_code, 200)
+        self.assertIn("img-silva", self.index_rows)
+
+        # Teachers can still upload under non-existent assessments rows (e.g., asm-mid-2026 before rubric approval)
+        demo_res = await self.client.put(
+            "/api/v1/module1/scripts/SCR-T2DEMO/images/img-t2demo/masked",
+            json={**payload, "assessmentId": "asm-mid-2026"},
+            headers=self.token("TEACHER", "teacher.02"),
+        )
+        self.assertEqual(demo_res.status_code, 200)
+        self.assertIn("img-t2demo", self.index_rows)
+
+        # Unexpected PostgREST error on /assessments fails closed with 503
+        for status_code in (404, 500):
+            self.assessment_error_status = status_code
+            fail_res = await self.client.put(
+                "/api/v1/module1/scripts/SCR-FAIL/images/img-fail/masked",
+                json=payload,
+                headers=self.token("TEACHER", "dr.silva"),
+            )
+            self.assertEqual(fail_res.status_code, 503)
+            self.assertNotIn("img-fail", self.index_rows)

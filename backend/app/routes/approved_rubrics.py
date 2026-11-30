@@ -1,5 +1,4 @@
 from typing import Annotated
-import os
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Path
@@ -10,19 +9,22 @@ from app.schemas.approved_rubric import (
 )
 from app.schemas.auth import SessionUserSchema
 from app.services.approved_rubrics import ApprovedRubricRepository
-from app.services.crypto_service import verify_session_jwt
+from app.services.supabase_auth import validate_session_token
 
 router = APIRouter(prefix="/api/v1/module2/assessments", tags=["Approved rubrics"])
 bearer = HTTPBearer(auto_error=False)
 ResourceId = Annotated[str, Path(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")]
 
 
-def require_teacher(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
-    if not os.getenv("AUTH_JWT_SECRET", "").strip():
-        raise HTTPException(503, "Configure the backend session signing secret before using rubric storage.")
-    user = verify_session_jwt(credentials.credentials if credentials else None)
-    if not user:
-        raise HTTPException(401, "A valid session bearer token is required.", headers={"WWW-Authenticate": "Bearer"})
+async def require_teacher(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> SessionUserSchema:
+    ok, user, status_code, detail = await validate_session_token(credentials.credentials if credentials else None)
+    if not ok or not user:
+        headers = {"WWW-Authenticate": "Bearer"} if status_code == 401 else None
+        raise HTTPException(
+            status_code,
+            detail or "A valid session bearer token is required.",
+            headers=headers,
+        )
     if user.role != "TEACHER":
         raise HTTPException(403, "Only teachers can access approved rubrics.")
     return user

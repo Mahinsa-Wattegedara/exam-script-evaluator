@@ -6,11 +6,14 @@ const BACKEND_URL = process.env.BACKEND_URL || "http://127.0.0.1:8000";
 export async function POST(request: Request) {
   try {
     const token = (await cookies()).get("ese_session_jwt")?.value;
+    if (!token) {
+      return NextResponse.json({ detail: "Sign in as a teacher to generate a rubric draft." }, { status: 401 });
+    }
     const response = await fetch(`${BACKEND_URL}/api/v1/module2/rubric/draft-from-script`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        Authorization: `Bearer ${token}`,
       },
       body: await request.text(),
       signal: AbortSignal.timeout(600000),

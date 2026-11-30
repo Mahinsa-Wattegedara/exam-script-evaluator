@@ -1,10 +1,18 @@
+import os
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.schemas.agent_demo import AgentDemoRequest
+from app.schemas.auth import SessionUserSchema
 from app.services.agent_demo import simulate_agent_evaluation
+from app.services.crypto_service import sign_session_jwt
+
+
+async def _active_user(user):
+    return True, user, 200, None
 
 
 class AgentDemoSimulationTests(unittest.TestCase):
@@ -86,10 +94,16 @@ class AgentDemoSimulationTests(unittest.TestCase):
 
     def test_endpoint_returns_simulated_result(self) -> None:
         client = TestClient(app)
-        response = client.post(
-            "/api/v1/admin/agent-demo/simulations",
-            json={"scenario_id": "agreement_clean", "ablation_mode": "score_exchange"},
-        )
+        with (
+            patch.dict(os.environ, {"AUTH_JWT_SECRET": "test-only-agent-demo-secret-at-least-32-bytes"}),
+            patch("app.services.supabase_auth.verify_active_session_user", side_effect=_active_user),
+        ):
+            admin_tok = sign_session_jwt(SessionUserSchema(username="admin", displayName="Admin", role="ADMIN"))
+            response = client.post(
+                "/api/v1/admin/agent-demo/simulations",
+                headers={"Authorization": f"Bearer {admin_tok}"},
+                json={"scenario_id": "agreement_clean", "ablation_mode": "score_exchange"},
+            )
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()
@@ -98,10 +112,16 @@ class AgentDemoSimulationTests(unittest.TestCase):
 
     def test_endpoint_rejects_unknown_scenario(self) -> None:
         client = TestClient(app)
-        response = client.post(
-            "/api/v1/admin/agent-demo/simulations",
-            json={"scenario_id": "not_a_scenario", "ablation_mode": "no_exchange"},
-        )
+        with (
+            patch.dict(os.environ, {"AUTH_JWT_SECRET": "test-only-agent-demo-secret-at-least-32-bytes"}),
+            patch("app.services.supabase_auth.verify_active_session_user", side_effect=_active_user),
+        ):
+            admin_tok = sign_session_jwt(SessionUserSchema(username="admin", displayName="Admin", role="ADMIN"))
+            response = client.post(
+                "/api/v1/admin/agent-demo/simulations",
+                headers={"Authorization": f"Bearer {admin_tok}"},
+                json={"scenario_id": "not_a_scenario", "ablation_mode": "no_exchange"},
+            )
 
         self.assertEqual(response.status_code, 422)
 

@@ -1331,7 +1331,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   // Sync admin storage purges across tabs & when returning to an already-open tab
   useEffect(() => {
-    if (!ready || typeof window === "undefined" || typeof document === "undefined") return;
+    if (!ready || !user || typeof window === "undefined" || typeof document === "undefined") return;
     async function checkRemotePurge() {
       try {
         const res = await fetch("/api/storage/purge-status", { cache: "no-store" });
@@ -1373,7 +1373,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [ready]);
+  }, [ready, user]);
 
   const mutate = useCallback((fn: (d: State) => void) => {
     const d = structuredClone(ref.current);

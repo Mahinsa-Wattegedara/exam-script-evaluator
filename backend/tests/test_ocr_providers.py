@@ -9,7 +9,9 @@ import httpx
 from PIL import Image
 
 from app.main import app
+from app.schemas.auth import SessionUserSchema
 from app.schemas.module1 import ScriptPageImagePayload, StructuredRegionPayload
+from app.services.crypto_service import sign_session_jwt
 from app.services.ocr_providers import (
     AnthropicVisionAdapter,
     GeminiVisionAdapter,
@@ -223,16 +225,28 @@ class OcrProviderArchitectureTests(unittest.IsolatedAsyncioTestCase):
 
         b64 = _sample_jpeg_b64()
         real_async_client = httpx.AsyncClient
+        async def _active_user(user):
+            return True, user, 200, None
         with patch.dict(
             os.environ,
-            {"OCR_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "ant-endpoint-key", "ANTHROPIC_OCR_MODEL": "claude-sonnet-4-5"},
+            {
+                "AUTH_JWT_SECRET": "test-only-ocr-signing-secret-at-least-32-bytes",
+                "OCR_PROVIDER": "anthropic",
+                "ANTHROPIC_API_KEY": "ant-endpoint-key",
+                "ANTHROPIC_OCR_MODEL": "claude-sonnet-4-5",
+            },
+        ), patch(
+            "app.services.supabase_auth.verify_active_session_user",
+            side_effect=_active_user,
         ), patch(
             "app.services.structured_extractor.httpx.AsyncClient",
             side_effect=lambda *args, **kwargs: real_async_client(transport=httpx.MockTransport(anthropic_handler)),
         ):
+            teacher_tok = sign_session_jwt(SessionUserSchema(username="teacher.01", displayName="Teacher", role="TEACHER"))
             async with real_async_client(transport=httpx.ASGITransport(app=app), base_url="http://test") as api_client:
                 resp = await api_client.post(
                     "/api/v1/module1/ocr/structured",
+                    headers={"Authorization": f"Bearer {teacher_tok}"},
                     json={
                         "regions": [
                             {
