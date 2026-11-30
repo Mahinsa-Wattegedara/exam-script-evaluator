@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import "react-image-crop/dist/ReactCrop.css";
 import "./globals.css";
@@ -20,6 +20,10 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: "Exam Script Evaluator",
   description: "Exam Script Evaluator Platform",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0A3033",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
