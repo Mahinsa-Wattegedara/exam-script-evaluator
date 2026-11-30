@@ -229,6 +229,7 @@ export default function ScriptWorkspacePage() {
           questionNumber?: string;
           pageNumber?: number;
           bbox?: Rect;
+          regions?: { pageNumber: number; bbox: Rect }[];
           rawText: string;
           blankDetected: boolean;
           spans: { id: string; lineNumber: number; text: string; confidence: number | string }[];
@@ -294,6 +295,7 @@ export default function ScriptWorkspacePage() {
           questionNumber?: string;
           pageNumber?: number;
           bbox?: Rect;
+          regions?: { pageNumber: number; bbox: Rect }[];
           rawText: string;
           blankDetected: boolean;
           spans: { id: string; lineNumber: number; text: string; confidence: number | string }[];

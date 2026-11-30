@@ -24,6 +24,7 @@ from app.schemas.auth import (
     SessionVerifyRequestSchema,
     SessionVerifyResponseSchema,
 )
+from app.schemas.agent_demo import AgentDemoRequest, AgentDemoResponse
 from app.schemas.module1 import (
     AnswerReadySchema,
     StructuredOcrRequest,
@@ -33,6 +34,7 @@ from app.schemas.module2 import RubricDraftRequest, RubricDraftResponse
 from app.services.rubric_agent import create_rubric_draft
 from app.services.rubric_review import RubricReviewCheck, RubricReviewStatus, review_configured, review_progress, start_review
 from app.services.crypto_service import verify_session_jwt
+from app.services.agent_demo import simulate_agent_evaluation
 from app.services.supabase_auth import (
     authenticate_with_supabase,
     complete_password_reset,
@@ -106,8 +108,6 @@ async def health_check() -> dict[str, str]:
 
 @app.post("/api/v1/module1/contract/validate")
 async def validate_answer_ready_contract(payload: AnswerReadySchema) -> dict[str, object]:
-    from fastapi import HTTPException
-
     if payload.approval_status != "APPROVED":
         raise HTTPException(
             status_code=422,
@@ -145,10 +145,18 @@ async def validate_answer_ready_contract(payload: AnswerReadySchema) -> dict[str
     }
 
 
+@app.post(
+    "/api/v1/admin/agent-demo/simulations",
+    response_model=AgentDemoResponse,
+)
+async def run_agent_demo(payload: AgentDemoRequest) -> AgentDemoResponse:
+    return simulate_agent_evaluation(payload)
+
+
 @app.post("/api/v1/module1/ocr/structured", response_model=StructuredOcrResponse)
 async def extract_structured_endpoint(payload: StructuredOcrRequest) -> StructuredOcrResponse:
+    from app.services.ocr_providers import resolve_default_ocr_model_name
     from app.services.structured_extractor import (
-        _resolve_gemini_model,
         extract_structured_from_pages,
         extract_structured_from_regions,
     )
@@ -161,7 +169,7 @@ async def extract_structured_endpoint(payload: StructuredOcrRequest) -> Structur
         else:
             return StructuredOcrResponse(
                 ok=False,
-                model=_resolve_gemini_model(),
+                model=resolve_default_ocr_model_name(),
                 results=[],
                 error="Either pages or regions must be provided.",
             )
@@ -173,7 +181,7 @@ async def extract_structured_endpoint(payload: StructuredOcrRequest) -> Structur
     except Exception as exc:
         return StructuredOcrResponse(
             ok=False,
-            model=_resolve_gemini_model(),
+            model=resolve_default_ocr_model_name(),
             results=[],
             error=str(exc),
         )

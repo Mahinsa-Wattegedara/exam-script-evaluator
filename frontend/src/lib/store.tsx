@@ -697,6 +697,7 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
         questionNumber?: string;
         pageNumber?: number;
         bbox?: Rect;
+        regions?: { pageNumber: number; bbox: Rect }[];
         rawText: string;
         blankDetected: boolean;
         spans: { id: string; lineNumber: number; text: string; confidence: number | string }[];
@@ -728,16 +729,24 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
             } else {
               existsQ.number = label;
             }
-            if (res.bbox && orderedImgs.length > 0) {
-              const pageIdx = Math.max(0, Math.min(orderedImgs.length - 1, (res.pageNumber ?? 1) - 1));
-              const targetImg = orderedImgs.find((im) => im.pageNumber === res.pageNumber) ?? orderedImgs[pageIdx];
-              d.regions.push({
-                id: uid("reg"),
-                scriptId,
-                imageId: targetImg.id,
-                questionId: res.questionId,
-                sequenceOrder: 1,
-                bbox: res.bbox,
+            const boxes =
+              res.regions && res.regions.length > 0
+                ? res.regions
+                : res.bbox
+                ? [{ pageNumber: res.pageNumber ?? 1, bbox: res.bbox }]
+                : [];
+            if (orderedImgs.length > 0) {
+              boxes.forEach((box, seqIdx) => {
+                const pageIdx = Math.max(0, Math.min(orderedImgs.length - 1, (box.pageNumber ?? 1) - 1));
+                const targetImg = orderedImgs.find((im) => im.pageNumber === box.pageNumber) ?? orderedImgs[pageIdx];
+                d.regions.push({
+                  id: uid("reg"),
+                  scriptId,
+                  imageId: targetImg.id,
+                  questionId: res.questionId,
+                  sequenceOrder: seqIdx + 1,
+                  bbox: box.bbox,
+                });
               });
             }
           });
@@ -1270,43 +1279,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       } catch {
         s = buildSeed();
       }
-      // Check if an administrator purged exam storage since this browser last synced
-      try {
-        const pRes = await fetch("/api/storage/purge-status", { cache: "no-store" });
-        if (pRes.ok) {
-          const pData = (await pRes.json()) as { ok?: boolean; lastPurgeAt?: string | null };
-          const serverPurgeAt = pData.lastPurgeAt;
-          if (serverPurgeAt) {
-            const purgeMs = Date.parse(serverPurgeAt);
-            const localPurgeAt = localStorage.getItem(PURGE_SYNC_KEY);
-            const localMs = localPurgeAt ? Date.parse(localPurgeAt) : 0;
-            const hasStaleScripts =
-              Number.isFinite(purgeMs) &&
-              s.scripts.some((sc) => {
-                const upMs = Date.parse(sc.uploadedAt);
-                return !Number.isFinite(upMs) || upMs <= purgeMs;
-              });
-            if ((Number.isFinite(purgeMs) && purgeMs > localMs) || hasStaleScripts) {
-              await clearBlobs().catch(() => undefined);
-              s.scripts = [];
-              s.failures = [];
-              s.regions = [];
-              s.answers = [];
-              s.runs = [];
-              s.identityMap = [];
-              s.studentResults = {};
-              s.reviewRequests = [];
-              try {
-                localStorage.setItem(PURGE_SYNC_KEY, serverPurgeAt);
-              } catch {
-                // Ignore
-              }
-            }
-          }
-        }
-      } catch {
-        // Offline or backend unavailable
-      }
       for (const sc of s.scripts) {
         for (const im of sc.images) {
           if (im.blobKey) {
@@ -1392,6 +1364,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         checkRemotePurge();
       }
     }
+    if (ref.current.scripts.length > 0) {
+      checkRemotePurge();
+    }
     window.addEventListener("storage", onStorage);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
@@ -1413,7 +1388,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   return (
     <StoreCtx.Provider value={{ state, user, login, register, logout, mutate, actions: actionsRef.current, flushPersistence }}>
       {storageError && <div role="alert" className="border-b border-rose-200 bg-rose-50 px-5 py-3 text-sm text-rose-800">{storageError}</div>}
-      {ready ? children : <div role="status" className="p-8 text-center text-sm text-slate-500">Loading saved assessment…</div>}
+      {ready ? (
+        children
+      ) : (
+        <div role="status" className="flex min-h-screen items-center justify-center bg-[#f5f6fa]">
+          <div className="size-7 rounded-full border-2 border-indigo-200 border-t-[#4338ca] animate-spin" aria-label="Loading ScriptX" />
+        </div>
+      )}
     </StoreCtx.Provider>
   );
 }
