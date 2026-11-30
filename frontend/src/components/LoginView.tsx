@@ -23,13 +23,6 @@ export function LoginView({ onBack, onSuccess }: LoginViewProps) {
   const [forgotMessage, setForgotMessage] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
 
-  function fillDemo(user: string, pass: string, r: UserRole) {
-    setUsername(user);
-    setPassword(pass);
-    setRole(r);
-    setError("");
-  }
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (mode === "forgot") {
@@ -153,38 +146,6 @@ export function LoginView({ onBack, onSuccess }: LoginViewProps) {
                 : "Use your work account. Role is set on your profile."}
             </p>
           </div>
-
-          {/* Quick Demo Credentials (Login only) */}
-          {mode === "signin" && (
-            <div className="bg-bg border border-border/90 rounded-xl p-3">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-2">
-                Instant Demo Logins
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => fillDemo("dr.silva", "Teacher@123", "TEACHER")}
-                  className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-primary-tint text-primary-text hover:bg-primary-tint border border-border transition-colors cursor-pointer"
-                >
-                  Teacher (Dr. Silva)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fillDemo("245001K", "Student@123", "STUDENT")}
-                  className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition-colors cursor-pointer"
-                >
-                  Student (Kasun)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fillDemo("admin", "Admin@123", "ADMIN")}
-                  className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-primary-tint text-secondary hover:bg-border border border-border transition-colors cursor-pointer"
-                >
-                  Admin
-                </button>
-              </div>
-            </div>
-          )}
 
           {/* Role Pill Switcher (Administrator login allowed; self-registration restricted to Teacher / Student) */}
           {mode !== "forgot" && (
