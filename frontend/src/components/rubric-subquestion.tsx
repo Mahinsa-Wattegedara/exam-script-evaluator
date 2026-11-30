@@ -46,14 +46,20 @@ export function RubricSubquestionEditor({ part, points, structured, onPartChange
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[580px] table-fixed text-left">
-          <thead className="bg-bg text-xs text-secondary"><tr><th className="w-[43%] px-5 py-3 font-semibold">Point from original answer</th><th className="w-20 px-2 py-3 font-semibold">Marks</th><th className="px-5 py-3 font-semibold">Common alternative answers</th></tr></thead>
+          <thead className="bg-bg text-xs text-secondary"><tr><th className="w-[50%] px-5 py-3 font-semibold">Criterion and evidence</th><th className="w-20 px-2 py-3 font-semibold">Marks</th><th className="px-5 py-3 font-semibold">Common alternative answers</th></tr></thead>
           <tbody className="divide-y divide-border">{points.map((point, index) => (
             <tr key={point.id} className="align-top">
               <td className="space-y-2 px-5 py-4">
                 <span className="text-[11px] font-semibold uppercase tracking-wide text-primary-text">Point {index + 1}</span>
-                <textarea aria-label={`${part.label} point ${index+1} original excerpt`} rows={3} value={point.sourceExcerpt ?? point.description} onChange={e => onPointChange(point.id, structured ? {sourceExcerpt:e.target.value} : {description:e.target.value})} className={input} />
-                <details className="text-xs text-muted"><summary className="cursor-pointer text-primary-text">Scoring guidance</summary>
-                  <label className="mt-3 block">Award marks for<textarea aria-label={`${point.id} marking guidance`} rows={3} value={point.description} onChange={e => onPointChange(point.id,{description:e.target.value})} className={`${input} mt-1`} /></label>
+                <label className="block text-xs font-medium text-secondary">
+                  Scoring criterion
+                  <textarea aria-label={`${part.label} point ${index + 1} scoring criterion`} rows={3} value={point.description} onChange={e => onPointChange(point.id, {description: e.target.value})} className={`${input} mt-1`} />
+                </label>
+                {structured && <label className="block text-xs font-medium text-secondary">
+                  Quote from the original answer
+                  <textarea aria-label={`${part.label} point ${index + 1} original excerpt`} rows={3} value={point.sourceExcerpt ?? ""} onChange={e => onPointChange(point.id, {sourceExcerpt: e.target.value})} className={`${input} mt-1`} />
+                </label>}
+                <details className="text-xs text-muted"><summary className="cursor-pointer text-primary-text">Partial-credit rules</summary>
                   {(point.scoringGuide || []).map((rule,i) => <label key={rule.marks} className="mt-3 block">{rule.marks} marks<textarea aria-label={`${point.id} rule for ${rule.marks} marks`} rows={3} value={rule.description} onChange={e => onPointChange(point.id,{scoringGuide:point.scoringGuide?.map((item,j) => j===i ? {...item,description:e.target.value}:item)})} className={`${input} mt-1`} /></label>)}
                   {!point.scoringGuide && <Button size="sm" className="mt-2" onClick={() => onPointChange(point.id,{scoringGuide:point.allowedPartialCredits.map(marks => ({marks,description:""}))})}>Add score explanations</Button>}
                   <label className="mt-3 block">Allowed scores<input aria-label={`${point.id} allowed scores`} key={`${point.id}-${point.maxMarks}`} defaultValue={point.allowedPartialCredits.join(", ")} onBlur={e => { const scores = [...new Set(e.target.value.split(',').map(v=>v.trim()).filter(Boolean).map(Number).filter(Number.isFinite))]; onPointChange(point.id,{allowedPartialCredits:scores,scoringGuide:scores.map(marks => point.scoringGuide?.find(rule=>rule.marks===marks) || {marks,description:""})}); }} className={`${input} mt-1`} /></label>

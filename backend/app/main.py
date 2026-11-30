@@ -33,6 +33,7 @@ from app.schemas.module1 import (
 from app.schemas.module2 import RubricDraftRequest, RubricDraftResponse
 from app.services.rubric_agent import create_rubric_draft
 from app.services.rubric_review import RubricReviewCheck, RubricReviewStatus, review_configured, review_progress, start_review
+from app.services.rubric_validation import RubricImportError
 from app.services.crypto_service import verify_session_jwt
 from app.services.agent_demo import simulate_agent_evaluation
 from app.services.supabase_auth import (
@@ -70,7 +71,7 @@ app.include_router(script_storage_router)
 
 
 @app.post("/api/v1/module2/rubric/draft-from-script", response_model=RubricDraftResponse)
-async def draft_rubric_from_script(payload: RubricDraftRequest, request: Request) -> RubricDraftResponse:
+async def draft_rubric_from_script(payload: RubricDraftRequest, request: Request) -> RubricDraftResponse | JSONResponse:
     if not payload.pages and not payload.text.strip():
         raise HTTPException(status_code=422, detail="Upload PDF pages or provide document text.")
     owner = require_teacher(await bearer(request)) if review_configured() else None
@@ -83,6 +84,11 @@ async def draft_rubric_from_script(payload: RubricDraftRequest, request: Request
         return draft
     except HTTPException:
         raise
+    except RubricImportError as exc:
+        content = {"detail": str(exc)}
+        if payload.pages and exc.transcript is not None:
+            content["transcript"] = exc.transcript
+        return JSONResponse(status_code=422, content=content)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:

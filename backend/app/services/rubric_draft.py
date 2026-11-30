@@ -136,12 +136,14 @@ async def _draft_with_gemini(
 
 
 async def _draft_with_openrouter(
-    client: httpx.AsyncClient, key: str, model: str, prompt: str, feedback: str
+    client: httpx.AsyncClient, key: str, model: str, prompt: str, feedback: str, previous_content: str
 ) -> RubricCandidate:
     messages = [
         {"role": "system", "content": "Return only valid JSON. Rubric output is an unapproved teacher draft."},
         {"role": "user", "content": prompt},
     ]
+    if previous_content:
+        messages.append({"role": "assistant", "content": previous_content})
     if feedback:
         messages.append({"role": "user", "content": feedback})
     request_body = {
@@ -184,10 +186,11 @@ async def generate_rubric_candidate(
             "Use their question-level marks. The paper total may include items outside this excerpt.\n\n" + prompt
         )
     feedback = ""
+    previous_content = previous.content if previous else ""
     if validation_error is not None:
         feedback = (
             f"The previous draft failed validation: {validation_error}. "
-            "Regenerate the complete rubric from the source. Include specific alternatives, "
+            "Return the complete corrected rubric and keep the parts that already satisfy validation. Include specific alternatives, "
             "an evidence-based scoringGuide for every allowed score, and correct mark totals."
         )
 
@@ -202,16 +205,18 @@ async def generate_rubric_candidate(
             if not gemini_key:
                 raise ValueError("GEMINI_API_KEY is required to create rubric drafts with Gemini.")
             model = fallback_model or (previous.requested_model if previous else _resolve_gemini_model())
-            if previous and previous.content:
-                prompt += f"\n\nPREVIOUS INVALID DRAFT:\n{previous.content}"
+            if previous_content:
+                prompt += f"\n\nPREVIOUS INVALID DRAFT:\n{previous_content}"
             return await _draft_with_gemini(client, gemini_key, model, prompt + "\n\n" + feedback)
 
         if not openrouter_key:
             raise ValueError("OPENROUTER_API_KEY or GEMINI_API_KEY is required to create rubric drafts.")
         model = fallback_model or (previous.requested_model if previous else _resolve_env_var("OPENROUTER_RUBRIC_MODEL", "qwen/qwen3.7-flash"))
         try:
-            return await _draft_with_openrouter(client, openrouter_key, model, prompt, feedback)
+            return await _draft_with_openrouter(client, openrouter_key, model, prompt, feedback, previous_content)
         except httpx.TimeoutException:
             if not gemini_key:
                 raise
+            if previous_content:
+                prompt += f"\n\nPREVIOUS INVALID DRAFT:\n{previous_content}"
             return await _draft_with_gemini(client, gemini_key, _resolve_gemini_model(), prompt + "\n\n" + feedback)

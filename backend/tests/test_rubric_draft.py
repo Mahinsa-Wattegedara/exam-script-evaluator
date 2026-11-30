@@ -123,6 +123,61 @@ class RubricValidationTests(unittest.TestCase):
 
 
 class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
+    async def test_evidence_retry_names_criterion_and_includes_previous_draft(self):
+        valid = draft()
+        question = valid["questions"][0]
+        question["number"] = "Q2"
+        question["criteria"][0]["id"] = "C13"
+        invalid = copy.deepcopy(valid)
+        invalid["questions"][0]["criteria"][0]["sourceExcerpt"] = "Groups attributes with operations"
+        client = AsyncMock()
+        client.post.side_effect = [
+            httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(candidate)}}]})
+            for candidate in (invalid, valid)
+        ]
+        settings = {"RUBRIC_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "test-key"}
+        with (
+            patch.dict("os.environ", {"RUBRIC_MAX_ATTEMPTS": "2"}),
+            patch("app.services.rubric_draft._resolve_env_var", side_effect=lambda name, default="": settings.get(name, default)),
+            patch("app.services.rubric_draft.httpx.AsyncClient") as factory,
+        ):
+            factory.return_value.__aenter__.return_value = client
+            result = await create_rubric_draft(RubricDraftRequest(
+                text="Q2. Define encapsulation. [2 marks]\nBundles data and methods; restricts access to state.",
+            ))
+
+        self.assertEqual(result.questions[0].criteria[0].sourceExcerpt, "Bundles data and methods")
+        self.assertEqual(client.post.await_count, 2)
+        messages = client.post.await_args.kwargs["json"]["messages"]
+        self.assertEqual(messages[-2], {"role": "assistant", "content": json.dumps(invalid)})
+        self.assertIn("Q2/C13", messages[-1]["content"])
+        self.assertIn("copy a short, exact quote", messages[-1]["content"])
+
+    async def test_unrepaired_evidence_error_returns_clear_message_and_ocr_text(self):
+        source = "[Page 1]\nQ2. Define encapsulation. [2 marks]\nBundles data and methods; restricts access to state."
+        invalid = draft()
+        invalid["questions"][0]["number"] = "Q2"
+        invalid["questions"][0]["criteria"][0].update(id="C13", sourceExcerpt="Groups attributes with operations")
+        candidate = RubricCandidate(json.dumps(invalid), "test", "openrouter", "test")
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            with (
+                patch.dict("os.environ", {"RUBRIC_MAX_ATTEMPTS": "2"}),
+                patch("app.main.review_configured", return_value=False),
+                patch("app.services.rubric_agent.read_rubric_source", return_value=(source, "gemini-ocr")) as ocr,
+                patch("app.services.rubric_agent.generate_rubric_candidate", return_value=candidate) as generator,
+            ):
+                response = await client.post(
+                    "/api/v1/module2/rubric/draft-from-script",
+                    json={"pages": [{"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIQ=="}]},
+                )
+
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("Question 2: the draft could not match a scoring criterion", response.json()["detail"])
+        self.assertNotIn("sourceExcerpt", response.json()["detail"])
+        self.assertEqual(response.json()["transcript"], source)
+        ocr.assert_awaited_once()
+        self.assertEqual(generator.await_count, 2)
+
     async def test_invalid_uploaded_scheme_returns_all_source_errors_without_drafting(self):
         source = (
             "Marking scheme | Total marks: 25\n"
@@ -148,13 +203,26 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
                     with self.subTest(payload=payload):
                         response = await client.post(path, json=payload)
                         self.assertEqual(response.status_code, 422, response.text)
-                        detail = response.json()["detail"]
+                        error = response.json()
+                        detail = error["detail"]
                         self.assertIn("Duplicate question number Q2", detail)
                         self.assertIn("Source numbering skips Q3", detail)
                         self.assertIn("Q1 sub-parts sum to 8 marks but Q1 is worth 10", detail)
                         self.assertIn("Listed questions total 24 marks but the paper states 25", detail)
+                        if "pages" in payload:
+                            self.assertEqual(error["transcript"], source)
+                        else:
+                            self.assertNotIn("transcript", error)
                 ocr.assert_awaited_once()
                 generator.assert_not_called()
+
+                corrected = "Q1. Define encapsulation. [2 marks]\nBundles data and methods."
+                generator.return_value = RubricCandidate(json.dumps(draft()), "test", "openrouter", "test")
+                response = await client.post(path, json={"text": corrected, "pages": []})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["transcript"], corrected)
+                self.assertEqual(generator.await_args.args[0], corrected)
+                ocr.assert_awaited_once()
 
     async def test_long_numbered_paper_fans_out_and_merges_in_source_order(self):
         source = "Total 4 marks\nQ1. Define encapsulation. (2 marks)\nBundles data and methods.\nQ2. Define encapsulation. (2 marks)\nBundles data and methods."
