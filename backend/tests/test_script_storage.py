@@ -100,7 +100,16 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
             if request.method == "DELETE":
                 eq_id = request.url.params.get("image_id")
                 if eq_id and eq_id.startswith("eq."):
-                    self.index_rows.pop(eq_id[3:], None)
+                    key = eq_id[3:]
+                    row = self.index_rows.get(key)
+                    eq_script = request.url.params.get("script_code")
+                    eq_owner = request.url.params.get("uploaded_by_username")
+                    if row:
+                        if eq_script and eq_script.startswith("eq.") and row.get("script_code") != eq_script[3:]:
+                            return httpx.Response(204)
+                        if eq_owner and eq_owner.startswith("eq.") and row.get("uploaded_by_username") != eq_owner[3:]:
+                            return httpx.Response(204)
+                        self.index_rows.pop(key, None)
                 else:
                     self.index_rows.clear()
                 return httpx.Response(204)
@@ -240,3 +249,62 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
         after_status = await self.client.get("/api/v1/module1/storage/purge-status")
         self.assertEqual(after_status.status_code, 200)
         self.assertEqual(after_status.json()["lastPurgeAt"], pdata["purgedAt"])
+
+    async def test_cross_script_and_cross_teacher_access_blocked(self):
+        payload = {
+            "assessmentId": "asm-oop-1",
+            "pageNumber": 1,
+            "maskStatus": "MASKED",
+            "mimeType": "image/jpeg",
+            "base64Data": self.jpeg_b64,
+        }
+        up = await self.client.put(
+            "/api/v1/module1/scripts/SCR-1234/images/img-1/masked",
+            json=payload,
+            headers=self.token("TEACHER", "teacher.01"),
+        )
+        self.assertEqual(up.status_code, 200)
+
+        # Same teacher using a different script_code is rejected without side effects
+        wrong_url = await self.client.get(
+            "/api/v1/module1/scripts/SCR-9999/images/img-1/masked-url",
+            headers=self.token("TEACHER", "teacher.01"),
+        )
+        self.assertEqual(wrong_url.status_code, 404)
+
+        wrong_del = await self.client.delete(
+            "/api/v1/module1/scripts/SCR-9999/images/img-1/masked",
+            headers=self.token("TEACHER", "teacher.01"),
+        )
+        self.assertEqual(wrong_del.status_code, 404)
+
+        wrong_put = await self.client.put(
+            "/api/v1/module1/scripts/SCR-9999/images/img-1/masked",
+            json=payload,
+            headers=self.token("TEACHER", "teacher.01"),
+        )
+        self.assertEqual(wrong_put.status_code, 409)
+
+        # Another teacher cannot view, delete, or overwrite the uploaded image
+        other_url = await self.client.get(
+            "/api/v1/module1/scripts/SCR-1234/images/img-1/masked-url",
+            headers=self.token("TEACHER", "teacher.02"),
+        )
+        self.assertEqual(other_url.status_code, 403)
+
+        other_del = await self.client.delete(
+            "/api/v1/module1/scripts/SCR-1234/images/img-1/masked",
+            headers=self.token("TEACHER", "teacher.02"),
+        )
+        self.assertEqual(other_del.status_code, 403)
+
+        other_put = await self.client.put(
+            "/api/v1/module1/scripts/SCR-1234/images/img-1/masked",
+            json=payload,
+            headers=self.token("TEACHER", "teacher.02"),
+        )
+        self.assertEqual(other_put.status_code, 403)
+
+        # Original object and index record must remain intact
+        self.assertIn("asm-oop-1/SCR-1234/img-1.jpg", self.objects)
+        self.assertIn("img-1", self.index_rows)

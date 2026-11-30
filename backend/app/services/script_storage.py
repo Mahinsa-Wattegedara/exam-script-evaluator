@@ -89,7 +89,10 @@ class ScriptStorageRepository:
     async def _index_row(self, image_id: str) -> dict | None:
         rows = (await self._call(
             "GET", self.rest + "/module1_script_files", what="index lookup",
-            params={"image_id": f"eq.{image_id}", "select": "object_path,size_bytes,script_code,uploaded_at"},
+            params={
+                "image_id": f"eq.{image_id}",
+                "select": "object_path,size_bytes,assessment_id,script_code,uploaded_by_username,uploaded_at",
+            },
         )).json()
         return rows[0] if rows else None
 
@@ -99,6 +102,12 @@ class ScriptStorageRepository:
         path = self.object_path(payload.assessmentId, script_code, image_id, payload.mimeType)
 
         previous = await self._index_row(image_id)
+        if previous:
+            if previous.get("uploaded_by_username") != username:
+                raise HTTPException(403, "Only the uploading teacher can replace this script image.")
+            if previous.get("script_code") != script_code:
+                raise HTTPException(409, "Image ID already belongs to a different script.")
+
         await self._call(
             "POST", f"{self.storage}/object/{BUCKET}/{quote(path)}", what="upload",
             content=raw, headers={"Content-Type": payload.mimeType, "x-upsert": "true", "cache-control": "no-store"},
@@ -129,19 +138,35 @@ class ScriptStorageRepository:
             sizeBytes=len(raw), uploadedAt=row.get("uploaded_at"),
         )
 
-    async def delete_image(self, image_id: str) -> bool:
+    async def delete_image(self, script_code: str, image_id: str, username: str) -> bool:
         row = await self._index_row(image_id)
         if not row:
             return False
+        if row.get("uploaded_by_username") != username:
+            raise HTTPException(403, "Only the uploading teacher can delete this script image.")
+        if row.get("script_code") != script_code:
+            raise HTTPException(404, "Stored script image not found for this script.")
         await self._delete_objects([row["object_path"]])
-        await self._call("DELETE", self.rest + "/module1_script_files", what="index delete",
-                         params={"image_id": f"eq.{image_id}"})
+        await self._call(
+            "DELETE",
+            self.rest + "/module1_script_files",
+            what="index delete",
+            params={
+                "image_id": f"eq.{image_id}",
+                "script_code": f"eq.{script_code}",
+                "uploaded_by_username": f"eq.{username}",
+            },
+        )
         return True
 
-    async def signed_url(self, image_id: str, expires_in: int = 300) -> SignedUrlResponse:
+    async def signed_url(self, script_code: str, image_id: str, username: str, expires_in: int = 300) -> SignedUrlResponse:
         row = await self._index_row(image_id)
         if not row:
             raise HTTPException(404, "Stored script image not found.")
+        if row.get("uploaded_by_username") != username:
+            raise HTTPException(403, "Only the uploading teacher can view this script image.")
+        if row.get("script_code") != script_code:
+            raise HTTPException(404, "Stored script image not found for this script.")
         data = (await self._call(
             "POST", f"{self.storage}/object/sign/{BUCKET}/{quote(row['object_path'])}", what="sign",
             json={"expiresIn": expires_in},

@@ -64,12 +64,12 @@ async def upload_masked_page(script_code: SafeId, image_id: SafeId, payload: Mas
 
 @router.delete("/api/v1/module1/scripts/{script_code}/images/{image_id}/masked")
 async def delete_masked_page(script_code: SafeId, image_id: SafeId, user: Teacher, repo: Repo) -> dict[str, bool]:
-    return {"ok": True, "deleted": await repo.delete_image(image_id)}
+    return {"ok": True, "deleted": await repo.delete_image(script_code, image_id, user.username)}
 
 
 @router.get("/api/v1/module1/scripts/{script_code}/images/{image_id}/masked-url", response_model=SignedUrlResponse)
 async def masked_page_url(script_code: SafeId, image_id: SafeId, user: Teacher, repo: Repo):
-    return await repo.signed_url(image_id)
+    return await repo.signed_url(script_code, image_id, user.username)
 
 
 @router.get("/api/v1/module1/storage/purge-status")
