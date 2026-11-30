@@ -77,6 +77,8 @@ function RubricContent() {
   const [ocrMessage, setOcrMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [showImport, setShowImport] = useState(() => rubrics.length === 0);
   const [schemeText, setSchemeText] = useState("");
+  const [sourceRequiresOcr, setSourceRequiresOcr] = useState(false);
+  const [hasEditableTranscript, setHasEditableTranscript] = useState(false);
   const [importError, setImportError] = useState("");
   const [importErrorMessage, ...importIssues] = importError.trim().split(/\r?\n/).filter(Boolean);
   const [readingScheme, setReadingScheme] = useState(false);
@@ -367,8 +369,7 @@ function RubricContent() {
     /\.(jpe?g|png|webp)$/i.test(file.name);
   const isTxtFile = (file: File) => file.type === "text/plain" || file.name.toLowerCase().endsWith(".txt");
   const hasImagePages = schemeFiles.length > 0 && schemeFiles.every(isImageFile);
-  const scanPdf = schemeFiles.length === 1 && isPdfFile(schemeFiles[0]) && schemeText.trim().length < 200;
-  const needsOcr = hasImagePages || scanPdf;
+  const needsOcr = sourceRequiresOcr && (!hasEditableTranscript || !schemeText.trim());
 
   function fileToImagePayload(file: File, pageNumber: number): Promise<{ pageNumber: number; mimeType: string; base64Data: string }> {
     return new Promise((resolve, reject) => {
@@ -396,12 +397,14 @@ function RubricContent() {
     const files = Array.from(fileList);
     setSchemeFiles(files);
     setSchemeText("");
+    setSourceRequiresOcr(false);
+    setHasEditableTranscript(false);
     setReadingScheme(true);
     setImportError("");
     try {
       if (files.every(isImageFile)) {
         if (files.length > 10) throw new Error("Upload at most 10 image pages at a time.");
-        // Images are sent directly to Vision OCR when generating the rubric draft.
+        setSourceRequiresOcr(true);
         return;
       }
       if (files.length > 1) {
@@ -422,7 +425,10 @@ function RubricContent() {
           const content = await page.getTextContent();
           pages.push(content.items.map((item) => "str" in item ? `${item.str}${item.hasEOL ? "\n" : " "}` : "").join(""));
         }
-        setSchemeText(pages.join("\n"));
+        const extractedText = pages.join("\n");
+        setSchemeText(extractedText);
+        // Check each page so a text page cannot hide a scanned page in the same PDF.
+        setSourceRequiresOcr(pages.some((text) => !/[^\s\p{C}\uFFFD]/u.test(text)));
       } else if (isTxtFile(file)) {
         setSchemeText(await file.text());
       } else {
@@ -444,9 +450,9 @@ function RubricContent() {
     setValidationMsg(null);
     try {
       let pages: { pageNumber: number; mimeType: string; base64Data: string }[] = [];
-      if (hasImagePages) {
+      if (needsOcr && hasImagePages) {
         pages = await Promise.all(schemeFiles.map((file, idx) => fileToImagePayload(file, idx + 1)));
-      } else if (scanPdf) {
+      } else if (needsOcr) {
         const pdfFile = schemeFiles[0];
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
@@ -471,10 +477,11 @@ function RubricContent() {
         body: JSON.stringify({ pages, text: schemeText, assessmentId: assessment.id }),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not generate a rubric draft.");
-      if (result.transcript && (needsOcr || !schemeText.trim())) {
+      if (typeof result.transcript === "string" && result.transcript.trim() && (needsOcr || !schemeText.trim())) {
         setSchemeText(result.transcript);
+        setHasEditableTranscript(true);
       }
+      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not generate a rubric draft.");
       const warnings: { questionNumber: string; message: string }[] = result.warnings || [];
       const items: ImportedQuestion[] = result.questions.map((question: {
         number: string; prompt: string; maxMarks: number; modelAnswerText: string; criteria: RubricCriterion[]; subquestions: RubricSubquestion[];
@@ -531,6 +538,8 @@ function RubricContent() {
         setValidationMsg(null);
       }
       setSchemeFiles([]);
+      setSourceRequiresOcr(false);
+      setHasEditableTranscript(false);
       if (resetScheme || !keepSourceText) setSchemeText("");
       setPendingImport(null);
       setDeleteTarget(null);
@@ -795,9 +804,9 @@ function RubricContent() {
             </div>
             <div className="min-w-0">
               <label htmlFor="rubric-source-text" className="text-sm font-medium text-secondary">{importBlocked ? "Source text" : "Paste or review source text"}</label>
-              <textarea id="rubric-source-text" value={schemeText} onChange={(e) => { setSchemeText(e.target.value); setImportError(""); }} rows={6} aria-describedby="rubric-source-help" placeholder="Paste questions, marking points, model answers, and marks here." className={fieldClass} readOnly={importBlocked} disabled={readingScheme || generatingRubric} />
+              <textarea id="rubric-source-text" value={schemeText} onChange={(e) => { setSchemeText(e.target.value); setHasEditableTranscript(true); if (!importIssues.length) setImportError(""); }} rows={6} aria-describedby="rubric-source-help" placeholder="Paste questions, marking points, model answers, and marks here." className={fieldClass} readOnly={importBlocked} disabled={readingScheme || generatingRubric} />
               <p id="rubric-source-help" className="mt-2 text-xs leading-5 text-secondary">
-                {importBlocked ? "Use the source to check each question’s wording and evidence." : needsOcr ? "OCR text appears here after generation. To draft from text alone, delete the source and keep the preview." : "Text from a PDF or TXT file appears here. You can correct it before generating a draft."}
+                {importBlocked ? "Use the source to check each question’s wording and evidence." : needsOcr ? "When you generate a rubric, the text read from the scan appears here. You can also type or paste your own transcript." : "Edit this text to correct questions or marks before generating a draft."}
               </p>
             </div>
           </div>
@@ -812,9 +821,7 @@ function RubricContent() {
                   <ul className="my-3 list-disc space-y-1.5 pl-5 leading-5">
                     {importIssues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}
                   </ul>
-                  <p>{needsOcr
-                    ? "Upload a corrected file, then try again."
-                    : "Edit the source text above or upload a corrected file, then try again."}</p>
+                  <p>Edit the source text above or upload a corrected file, then try again.</p>
                 </>}
               </Alert>
             </div>}
@@ -879,6 +886,13 @@ function RubricContent() {
               <div className="grid gap-4 sm:grid-cols-[1fr_120px]">
                 <label className="text-xs font-medium text-secondary">Question text<textarea rows={3} value={isPlaceholderPrompt(currentQ.prompt) ? "" : currentQ.prompt} onChange={(e) => actions.updateQuestion(currentQ.id, e.target.value, currentQ.maxMarks)} placeholder="Enter the full question, including subquestions…" className={fieldClass} /></label>
                 <label className="text-xs font-medium text-secondary">Total marks<input type="number" step="0.5" min="0.5" value={currentQ.maxMarks} onChange={(e) => { const val = parseFloat(e.target.value); if (val >= 0.5) actions.updateQuestion(currentQ.id, currentQ.prompt, val); }} className={fieldClass} /></label>
+              </div>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-bg px-4 py-3">
+                <dl className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+                  <div className="flex items-baseline gap-2"><dt className="text-secondary">Question total</dt><dd className="font-semibold tabular-nums text-ink">{qMaxMarks}</dd></div>
+                  <div className="flex items-baseline gap-2"><dt className="text-secondary">Sum of criterion marks</dt><dd className="font-semibold tabular-nums text-ink">{criteriaSum}</dd></div>
+                </dl>
+                <span role="status"><Badge tone={isSumValid ? "green" : "amber"}>{isSumValid ? "Marks match" : "Totals differ"}</Badge></span>
               </div>
             </Card>
             {/* Supplemental Model Answer Section — Directly at top so uploaded images appear immediately in viewport */}
@@ -1031,11 +1045,8 @@ function RubricContent() {
 
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div><h3 className="text-base font-semibold text-ink">Answer & mark breakdown</h3><p className="mt-1 text-xs text-muted">Review the original answer, marks, and alternatives for each subtopic.</p></div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge tone={isSumValid ? "green" : "amber"}>{criteriaSum} / {qMaxMarks} marks</Badge>
-                <Button type="button" size="sm" onClick={addSubtopic}>Add subtopic</Button>
-              </div>
+              <div><h3 className="text-base font-semibold text-ink">Answer & mark breakdown</h3><p className="mt-1 text-xs text-muted">Compare each scoring criterion and its marks with the quoted evidence.</p></div>
+              <Button type="button" size="sm" onClick={addSubtopic}>Add subtopic</Button>
             </div>
             {!subquestions.length && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">Add a subtopic to set its source answer and mark allocation before approval.</p>}
             {(subquestions.length ? subquestions : [{id:"main",label:currentQ.number,prompt:currentQ.prompt,originalAnswer:modelAnswerText,maxMarks:qMaxMarks}]).map(part => <RubricSubquestionEditor

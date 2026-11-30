@@ -12,6 +12,8 @@ from app.services.rubric_draft import RubricCandidate, generate_rubric_candidate
 from app.services.rubric_validation import (
     OPTIONAL_QUESTIONS,
     InsufficientRubricSource,
+    RubricEvidenceMismatch,
+    RubricImportError,
     check_rubric_questions,
     check_rubric_source,
     check_source_consistency,
@@ -105,6 +107,8 @@ async def draft_rubric(state: DraftState) -> dict:
 
 def validation_failure(state: DraftState, exc: ValueError) -> dict:
     if state["attempts"] >= state["max_attempts"]:
+        if isinstance(exc, RubricEvidenceMismatch):
+            raise exc
         context = " after a correction attempt" if state["attempts"] > 1 else ""
         raise ValueError(f"The rubric model could not produce a complete marking guide{context}: {exc}") from exc
     return {"validation_error": str(exc)}
@@ -181,6 +185,7 @@ def send_chunks(state: RubricState) -> list[Send]:
         Send("draft_chunk", {
             "index": index, "transcript": text, "expected_questions": numbers, "attempts": 0,
             "max_attempts": max_attempts, "fallback_model": fallback_model,
+            "ocr_transcript": state["transcript"] if state["payload"].pages else None,
         })
         for index, (text, numbers) in enumerate(plan_chunks(state["transcript"]))
     ]
@@ -188,10 +193,18 @@ def send_chunks(state: RubricState) -> list[Send]:
 
 class ChunkState(DraftState):
     index: int
+    ocr_transcript: str | None
 
 
 async def draft_chunk(state: ChunkState) -> dict:
-    result = await draft_workflow.ainvoke(state)
+    try:
+        result = await draft_workflow.ainvoke(state)
+    except RubricEvidenceMismatch as exc:
+        raise RubricImportError(
+            f"Question {exc.question_number.removeprefix('Q')}: the draft could not match a scoring criterion "
+            "to the model answer. Check that the model answer is complete, then try again.",
+            state["ocr_transcript"],
+        ) from exc
     return {"completed": [{
         "index": state["index"], "questions": result["questions"], "warnings": result["warnings"],
         "model": result["candidate"].model,
