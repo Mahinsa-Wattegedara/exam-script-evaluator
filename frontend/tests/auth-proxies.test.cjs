@@ -69,6 +69,24 @@ test("register proxy strips client-supplied studentId and pseudonymousCode", asy
   assert.equal(calls.length, 1);
   assert.equal("studentId" in calls[0].body, false);
   assert.equal("pseudonymousCode" in calls[0].body, false);
+
+  // Public registration blocks TEACHER role with 403 before calling backend
+  const blockedCalls = [];
+  const { exports: regExports } = loadRoute("app/api/auth/register/route.ts", {
+    token: undefined,
+    fetchImpl: async (url, options) => {
+      blockedCalls.push({ url, options });
+      return Response.json({ ok: true });
+    },
+  });
+  const teacherRes = await regExports.POST(
+    new Request("http://localhost/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ username: "rogue.teacher", password: "Password!123", role: "TEACHER" }),
+    }),
+  );
+  assert.equal(teacherRes.status, 403);
+  assert.equal(blockedCalls.length, 0);
 });
 
 test("protected proxy routes require ese_session_jwt cookie and forward Bearer token", async () => {
@@ -101,6 +119,25 @@ test("protected proxy routes require ese_session_jwt cookie and forward Bearer t
       file: "app/api/storage/purge-status/route.ts",
       method: "GET",
       req: () => new Request("http://localhost/api/storage/purge-status", { method: "GET" }),
+    },
+    {
+      file: "app/api/admin/teachers/route.ts",
+      method: "GET",
+      req: () => new Request("http://localhost/api/admin/teachers", { method: "GET" }),
+    },
+    {
+      file: "app/api/admin/teachers/route.ts",
+      method: "POST",
+      req: () =>
+        new Request("http://localhost/api/admin/teachers", {
+          method: "POST",
+          body: JSON.stringify({ username: "dr.perera", email: "perera@uom.lk", password: "Password!123" }),
+        }),
+    },
+    {
+      file: "app/api/admin/teachers/route.ts",
+      method: "DELETE",
+      req: () => new Request("http://localhost/api/admin/teachers?username=dr.perera", { method: "DELETE" }),
     },
   ];
 

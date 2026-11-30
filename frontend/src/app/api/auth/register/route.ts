@@ -17,13 +17,14 @@ export async function POST(req: Request) {
 
     const username = body.username?.trim() ?? "";
     const password = body.password ?? "";
-    if (body.role === "ADMIN") {
+    if (body.role === "ADMIN" || body.role === "TEACHER") {
+      const label = body.role === "ADMIN" ? "Administrator" : "Teacher";
       return NextResponse.json(
-        { ok: false, error: "Administrator accounts cannot be self-registered. Contact a system administrator." },
+        { ok: false, error: `${label} accounts cannot be self-registered. Contact a system administrator.` },
         { status: 403 },
       );
     }
-    const role: UserRole = body.role === "STUDENT" ? "STUDENT" : "TEACHER";
+    const role: UserRole = "STUDENT";
     const email = body.email?.trim() || `${username.toLowerCase()}@uom.lk`;
     const displayName = body.displayName?.trim() || username;
 

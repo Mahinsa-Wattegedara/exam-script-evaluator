@@ -513,6 +513,151 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(captured_urls), 1)
                 self.assertIn(expected_enc, captured_urls[0])
 
+    async def test_teacher_self_registration_and_forgot_password_blocked_admin_manages_teachers(self):
+        # 1. Public self-registration for TEACHER returns 403
+        reg_teacher = await self.client.post(
+            "/api/v1/auth/register",
+            json={"username": "self.teacher", "email": "self@uom.lk", "password": "Password!123", "role": "TEACHER"},
+        )
+        self.assertEqual(reg_teacher.status_code, 403)
+        self.assertIn("teacher", reg_teacher.json()["error"].lower())
+
+        users: dict[str, dict] = {
+            "admin.01": {
+                "user_id": "uid-admin-01",
+                "username": "admin.01",
+                "email": "admin01@uom.lk",
+                "display_name": "Admin 01",
+                "role": "ADMIN",
+                "is_active": True,
+                "password_hash": hash_password("AdminPass!1"),
+            },
+            "teacher.01": {
+                "user_id": "uid-teacher-01",
+                "username": "teacher.01",
+                "email": "teacher01@uom.lk",
+                "display_name": "Teacher 01",
+                "role": "TEACHER",
+                "is_active": True,
+                "password_hash": hash_password("TeachPass!1"),
+            },
+            "dr.silva": {
+                "user_id": "uid-demo-silva",
+                "username": "dr.silva",
+                "email": "dr.silva@uom.lk",
+                "display_name": "Dr. S. Silva",
+                "role": "TEACHER",
+                "is_active": True,
+                "password_hash": hash_password("Teacher@123"),
+            },
+        }
+        teacher_subtypes: dict[str, dict] = {}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            if path == "/rest/v1/app_users":
+                if request.method == "GET":
+                    uname_q = request.url.params.get("username")
+                    or_q = request.url.params.get("or")
+                    role_q = request.url.params.get("role")
+                    if uname_q and uname_q.startswith("eq."):
+                        u = users.get(uname_q[3:])
+                        return httpx.Response(200, json=[dict(u)] if u else [])
+                    if role_q == "eq.TEACHER" and not or_q and not request.url.params.get("username.ilike"):
+                        return httpx.Response(
+                            200, json=[dict(v) for v in users.values() if v["role"] == "TEACHER"]
+                        )
+                    if or_q:
+                        low = or_q.lower()
+                        return httpx.Response(
+                            200,
+                            json=[
+                                dict(v)
+                                for v in users.values()
+                                if v["username"].lower() in low or v["email"].lower() in low
+                            ],
+                        )
+                    ilike_q = request.url.params.get("username.ilike")
+                    if ilike_q:
+                        clean = ilike_q.replace("\\", "").lower()
+                        return httpx.Response(
+                            200,
+                            json=[dict(v) for v in users.values() if v["username"].lower() == clean and v["role"] == "TEACHER"],
+                        )
+                if request.method == "POST":
+                    body = json.loads(request.content)
+                    row = {"user_id": f"uid-{body['username']}", **body}
+                    users[body["username"]] = row
+                    return httpx.Response(201, json=[row])
+                if request.method == "DELETE":
+                    uid_q = (request.url.params.get("user_id") or "")[3:]
+                    for k, v in list(users.items()):
+                        if v["user_id"] == uid_q:
+                            users.pop(k, None)
+                    return httpx.Response(204)
+            if path == "/rest/v1/teachers" and request.method == "POST":
+                body = json.loads(request.content)
+                teacher_subtypes[body["teacher_id"]] = body
+                return httpx.Response(201, json=[body])
+            return httpx.Response(404)
+
+        real_async_client = httpx.AsyncClient
+        transport = httpx.MockTransport(handler)
+        admin_tok = sign_session_jwt(SessionUserSchema(username="admin.01", displayName="Admin 01", role="ADMIN"))
+        teacher_tok = sign_session_jwt(SessionUserSchema(username="teacher.01", displayName="Teacher 01", role="TEACHER"))
+
+        with patch(
+            "app.services.supabase_auth.httpx.AsyncClient",
+            side_effect=lambda *args, **kwargs: real_async_client(transport=transport),
+        ):
+            # 2. Forgot password is rejected for non-demo TEACHER accounts
+            fp_teacher = await self.client.post(
+                "/api/v1/auth/forgot-password",
+                json={"identifier": "teacher01@uom.lk"},
+            )
+            self.assertEqual(fp_teacher.status_code, 400)
+            self.assertIn("system administrator", fp_teacher.json()["error"].lower())
+
+            # 3. Non-admin cannot access /api/v1/admin/teachers
+            forbidden_create = await self.client.post(
+                "/api/v1/admin/teachers",
+                json={"username": "dr.new", "email": "new@uom.lk", "password": "Password!123"},
+                headers={"Authorization": f"Bearer {teacher_tok}"},
+            )
+            self.assertEqual(forbidden_create.status_code, 403)
+
+            # 4. Admin can provision a TEACHER (propagating public.teachers subtype)
+            created = await self.client.post(
+                "/api/v1/admin/teachers",
+                json={"username": "dr.perera", "email": "perera@uom.lk", "displayName": "Dr. K. Perera", "password": "Password!123"},
+                headers={"Authorization": f"Bearer {admin_tok}"},
+            )
+            self.assertEqual(created.status_code, 200, created.text)
+            self.assertEqual(created.json()["user"]["role"], "TEACHER")
+            self.assertIn("uid-dr.perera", teacher_subtypes)
+
+            # 5. Admin can list teachers and remove dr.perera, while dr.silva remains protected
+            listed = await self.client.get(
+                "/api/v1/admin/teachers",
+                headers={"Authorization": f"Bearer {admin_tok}"},
+            )
+            self.assertEqual(listed.status_code, 200)
+            usernames = {t["username"] for t in listed.json()["teachers"]}
+            self.assertIn("dr.perera", usernames)
+
+            prot_del = await self.client.delete(
+                "/api/v1/admin/teachers/dr.silva",
+                headers={"Authorization": f"Bearer {admin_tok}"},
+            )
+            self.assertEqual(prot_del.status_code, 400)
+
+            ok_del = await self.client.delete(
+                "/api/v1/admin/teachers/dr.perera",
+                headers={"Authorization": f"Bearer {admin_tok}"},
+            )
+            self.assertEqual(ok_del.status_code, 200)
+            self.assertNotIn("dr.perera", users)
+
 
 if __name__ == "__main__":
     unittest.main()

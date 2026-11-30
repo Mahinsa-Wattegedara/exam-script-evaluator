@@ -292,9 +292,12 @@ async def verify_assessment_ownership_if_exists(assessment_id: str, username: st
 
 async def register_user_in_supabase(
     payload: RegisterRequestSchema,
+    *,
+    allow_teacher: bool = False,
 ) -> tuple[bool, SessionUserSchema | None, str | None, str | None]:
     """
     Registers a new user in Supabase public.app_users with PBKDF2 hashing and AES-256-GCM encryption.
+    Public self-registration is restricted to STUDENT accounts unless allow_teacher=True (Admin provisioned).
     Returns (ok, user, jwt_token, error).
     """
     if payload.role == "ADMIN":
@@ -309,6 +312,17 @@ async def register_user_in_supabase(
         _get_jwt_secret()
     except RuntimeError as exc:
         return False, None, None, str(exc)
+
+    if payload.role == "TEACHER" and not allow_teacher:
+        return (
+            False,
+            None,
+            None,
+            "Teacher accounts cannot be self-registered. Contact a system administrator.",
+        )
+
+    if len(payload.password or "") < 8:
+        return False, None, None, "Password must be at least 8 characters long."
 
     cfg = _get_supabase_config()
     if not cfg:
@@ -462,7 +476,7 @@ async def request_password_reset(
     encoded_id = quote(_escape_ilike(clean_id), safe="")
     query_url = (
         f"{base_url}/rest/v1/app_users"
-        f"?or=(username.ilike.{encoded_id},email.ilike.{encoded_id})&is_active=eq.true&select=user_id,username,email,display_name,password_hash"
+        f"?or=(username.ilike.{encoded_id},email.ilike.{encoded_id})&is_active=eq.true&select=user_id,username,email,display_name,role,password_hash"
     )
 
     try:
@@ -499,6 +513,14 @@ async def request_password_reset(
             False,
             "",
             "Built-in demonstration accounts have fixed credentials. Register a personal account with your email to use password recovery.",
+        )
+
+    row_role = str(row.get("role") or "").strip().upper()
+    if row_role in ("TEACHER", "ADMIN"):
+        return (
+            False,
+            "",
+            "Teacher and Administrator accounts are managed by the System Administrator. Contact your administrator for password assistance.",
         )
 
     to_email = str(row.get("email") or "").strip()
@@ -557,7 +579,7 @@ async def complete_password_reset(token: str, new_password: str) -> tuple[bool, 
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             lookup = await client.get(
-                f"{base_url}/rest/v1/app_users?user_id=eq.{user_id_enc}&is_active=eq.true&select=user_id,username,password_hash",
+                f"{base_url}/rest/v1/app_users?user_id=eq.{user_id_enc}&is_active=eq.true&select=user_id,username,role,password_hash",
                 headers=headers,
             )
             if lookup.status_code >= 400:
@@ -565,6 +587,14 @@ async def complete_password_reset(token: str, new_password: str) -> tuple[bool, 
             rows = lookup.json()
             if not isinstance(rows, list) or not rows:
                 return False, "", "This password reset link is invalid or has expired."
+
+            row_role = str(rows[0].get("role") or "").strip().upper()
+            if row_role in ("TEACHER", "ADMIN"):
+                return (
+                    False,
+                    "",
+                    "Teacher and Administrator passwords are managed by the System Administrator.",
+                )
 
             current_hash = str(rows[0].get("password_hash") or "")
             if not current_hash or password_hash_fingerprint(current_hash) != claims["pwd_fp"]:
@@ -589,4 +619,105 @@ async def complete_password_reset(token: str, new_password: str) -> tuple[bool, 
         return False, "", "Could not reach authentication database."
 
     return True, "Your password has been updated. You can now log in with your new password.", None
+
+
+async def list_teachers_in_supabase() -> tuple[bool, list[dict[str, object]], str | None]:
+    """Lists active and inactive TEACHER accounts from public.app_users (Admin only)."""
+    cfg = _get_supabase_config()
+    if not cfg:
+        return False, [], "Supabase is not configured on the backend."
+    base_url, api_key = cfg
+    query_url = (
+        f"{base_url}/rest/v1/app_users"
+        "?role=eq.TEACHER&select=user_id,username,email,display_name,is_active,created_at&order=created_at.asc"
+    )
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            res = await client.get(
+                query_url,
+                headers={"apikey": api_key, "Authorization": f"Bearer {api_key}"},
+            )
+    except Exception:
+        return False, [], "Could not reach authentication database."
+
+    if res.status_code >= 400:
+        return False, [], "Could not load teacher accounts from Supabase."
+
+    rows = res.json()
+    if not isinstance(rows, list):
+        return True, [], None
+
+    teachers: list[dict[str, object]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        uname = str(row.get("username") or "").strip()
+        if not uname:
+            continue
+        teachers.append(
+            {
+                "userId": str(row.get("user_id") or ""),
+                "username": uname,
+                "email": str(row.get("email") or ""),
+                "displayName": str(row.get("display_name") or uname),
+                "isActive": bool(row.get("is_active", True)),
+                "isProtectedDemo": uname.lower() in PROTECTED_DEMO_USERNAMES,
+                "createdAt": str(row.get("created_at") or ""),
+            }
+        )
+    return True, teachers, None
+
+
+async def provision_teacher_in_supabase(
+    payload: RegisterRequestSchema,
+) -> tuple[bool, SessionUserSchema | None, str | None]:
+    """Admin-only Teacher account provisioning in public.app_users + public.teachers."""
+    teacher_payload = payload.model_copy(update={"role": "TEACHER", "studentId": None, "pseudonymousCode": None})
+    ok, user, _, err = await register_user_in_supabase(teacher_payload, allow_teacher=True)
+    return ok, user, err
+
+
+async def delete_teacher_in_supabase(username: str) -> tuple[bool, str | None]:
+    """Admin-only Teacher account removal (cascades app_users -> teachers per FIXED_ER.pdf)."""
+    clean_u = username.strip()
+    if not clean_u:
+        return False, "Teacher username is required."
+    if clean_u.lower() in PROTECTED_DEMO_USERNAMES:
+        return False, "Built-in demonstration teacher accounts cannot be removed."
+
+    cfg = _get_supabase_config()
+    if not cfg:
+        return False, "Supabase is not configured on the backend."
+    base_url, api_key = cfg
+    headers = {"apikey": api_key, "Authorization": f"Bearer {api_key}"}
+
+    escaped_u = quote(_escape_ilike(clean_u), safe="")
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            lookup = await client.get(
+                f"{base_url}/rest/v1/app_users?username.ilike.{escaped_u}&role=eq.TEACHER&select=user_id,username,role",
+                headers=headers,
+            )
+            if lookup.status_code >= 400:
+                return False, "Could not look up teacher account."
+            rows = lookup.json()
+            matching = [
+                r for r in (rows if isinstance(rows, list) else [])
+                if isinstance(r, dict)
+                and str(r.get("username") or "").strip().lower() == clean_u.lower()
+                and str(r.get("role") or "").strip().upper() == "TEACHER"
+            ]
+            if not matching:
+                return False, "Teacher account not found."
+            uid_enc = quote(str(matching[0]["user_id"]), safe="")
+            del_res = await client.delete(
+                f"{base_url}/rest/v1/app_users?user_id=eq.{uid_enc}&role=eq.TEACHER",
+                headers=headers,
+            )
+            if del_res.status_code >= 400:
+                return False, "Could not delete teacher account from database."
+    except Exception:
+        return False, "Could not reach authentication database."
+
+    return True, None
 

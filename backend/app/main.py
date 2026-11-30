@@ -38,6 +38,9 @@ from app.services.agent_demo import simulate_agent_evaluation
 from app.services.supabase_auth import (
     authenticate_with_supabase,
     complete_password_reset,
+    delete_teacher_in_supabase,
+    list_teachers_in_supabase,
+    provision_teacher_in_supabase,
     register_user_in_supabase,
     request_password_reset,
     validate_session_token,
@@ -215,10 +218,11 @@ async def login_endpoint(payload: LoginRequestSchema) -> JSONResponse:
 
 @app.post("/api/v1/auth/register", response_model=AuthResponseSchema)
 async def register_endpoint(payload: RegisterRequestSchema) -> JSONResponse:
-    if payload.role == "ADMIN":
+    if payload.role in ("ADMIN", "TEACHER"):
+        label = "Administrator" if payload.role == "ADMIN" else "Teacher"
         body = AuthResponseSchema(
             ok=False,
-            error="Administrator accounts cannot be self-registered. Contact a system administrator.",
+            error=f"{label} accounts cannot be self-registered. Contact a system administrator.",
         )
         return JSONResponse(status_code=403, content=body.model_dump())
     ok, user, token, error = await register_user_in_supabase(payload)
@@ -227,6 +231,31 @@ async def register_endpoint(payload: RegisterRequestSchema) -> JSONResponse:
         return JSONResponse(status_code=400, content=body.model_dump())
     body = AuthResponseSchema(ok=True, user=user, token=token)
     return JSONResponse(status_code=200, content=body.model_dump())
+
+
+@app.get("/api/v1/admin/teachers", dependencies=[Depends(require_admin)])
+async def admin_list_teachers_endpoint() -> JSONResponse:
+    ok, teachers, error = await list_teachers_in_supabase()
+    if not ok:
+        return JSONResponse(status_code=503, content={"ok": False, "error": error or "Could not load teachers."})
+    return JSONResponse(status_code=200, content={"ok": True, "teachers": teachers})
+
+
+@app.post("/api/v1/admin/teachers", dependencies=[Depends(require_admin)])
+async def admin_create_teacher_endpoint(payload: RegisterRequestSchema) -> JSONResponse:
+    ok, user, error = await provision_teacher_in_supabase(payload)
+    if not ok or not user:
+        return JSONResponse(status_code=400, content={"ok": False, "error": error or "Could not create teacher."})
+    return JSONResponse(status_code=200, content={"ok": True, "user": user.model_dump()})
+
+
+@app.delete("/api/v1/admin/teachers/{username}", dependencies=[Depends(require_admin)])
+async def admin_delete_teacher_endpoint(username: str) -> JSONResponse:
+    ok, error = await delete_teacher_in_supabase(username)
+    if not ok:
+        status_code = 404 if error == "Teacher account not found." else 400
+        return JSONResponse(status_code=status_code, content={"ok": False, "error": error or "Could not remove teacher."})
+    return JSONResponse(status_code=200, content={"ok": True, "deleted": username.strip()})
 
 
 @app.post("/api/v1/auth/session", response_model=SessionVerifyResponseSchema)
