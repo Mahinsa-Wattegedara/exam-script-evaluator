@@ -1,6 +1,6 @@
 import { activeVersion, latestApproved, versionText } from "./logic";
-import type { RubricCriterion } from "./types";
-import type { State, TextSpan, TranscriptVersion } from "./types";
+import type { ApprovedRubric } from "./approved-rubrics";
+import type { Assessment, Question, RubricCriterion, State, TextSpan, TranscriptVersion } from "./types";
 
 export type FeedbackCriterionStatus = "COVERED" | "PARTIAL" | "MISSING";
 
@@ -145,6 +145,209 @@ export function buildFeedbackCriteria(
   }
 
   return { ok: true, criteria: mappedCriteria };
+}
+
+export type FeedbackRubricBinding = {
+  assessment_id: string;
+  question_id: string;
+  rubric_id: string;
+  rubric_version: number;
+};
+
+export type FeedbackRubricBindingResult =
+  | {
+      ok: true;
+      binding: FeedbackRubricBinding;
+      criteria: FeedbackCriterionInput[];
+    }
+  | { ok: false; error: string };
+
+export type FeedbackRubricLoadRequest = {
+  assessmentId: string;
+  questionId: string;
+  version: number;
+};
+
+export type FeedbackApprovedRubricLoader = (
+  request: FeedbackRubricLoadRequest,
+) => Promise<ApprovedRubric | null>;
+
+function validateDecisionTimeRubricBinding(
+  assessment: { id: unknown; questions: unknown },
+  question: { id: unknown; prompt: unknown },
+  binding: FeedbackRubricBinding | null | undefined,
+): string | null {
+  if (!isRecord(assessment) || !isNonWhitespaceIdentifier(assessment.id)) {
+    return "The selected assessment has an invalid ID.";
+  }
+  if (!isRecord(question) || !isNonWhitespaceIdentifier(question.id)) {
+    return "The selected question has an invalid ID.";
+  }
+  if (!Array.isArray(assessment.questions)) {
+    return "The selected assessment has no valid question collection.";
+  }
+  const selectedQuestions = assessment.questions.filter(
+    (candidate) => isRecord(candidate) && candidate.id === question.id,
+  );
+  if (selectedQuestions.length !== 1 || selectedQuestions[0].prompt !== question.prompt) {
+    return "The selected question does not uniquely belong to the selected assessment.";
+  }
+  if (!binding || !isRecord(binding)) {
+    return "The decision-time approved-rubric binding is unavailable.";
+  }
+  if (
+    !isNonWhitespaceIdentifier(binding.assessment_id) ||
+    !isNonWhitespaceIdentifier(binding.question_id) ||
+    !isNonWhitespaceIdentifier(binding.rubric_id)
+  ) {
+    return "The decision-time rubric binding contains an invalid identifier.";
+  }
+  if (!Number.isSafeInteger(binding.rubric_version) || binding.rubric_version < 1) {
+    return "The decision-time rubric binding contains an invalid version.";
+  }
+  if (binding.assessment_id !== assessment.id || binding.question_id !== question.id) {
+    return "The decision-time rubric binding does not match the selected assessment and question.";
+  }
+  return null;
+}
+
+/** Uses the binding captured with the teacher's marks, not a binding inferred from a snapshot. */
+export function buildBoundFeedbackCriteria(
+  assessment: Pick<Assessment, "id"> & {
+    questions: readonly unknown[];
+  },
+  question: Pick<Question, "id" | "prompt">,
+  decisionTimeBinding: FeedbackRubricBinding | null | undefined,
+  approvedSnapshot: ApprovedRubric | null | undefined,
+  criterionStatuses: Readonly<Record<string, CriterionStatusSelection>>,
+  partialMarks: Readonly<Record<string, number | undefined>>,
+): FeedbackRubricBindingResult {
+  const bindingError = validateDecisionTimeRubricBinding(assessment, question, decisionTimeBinding);
+  if (bindingError) return { ok: false, error: bindingError };
+  if (!decisionTimeBinding) {
+    return { ok: false, error: "The decision-time approved-rubric binding is unavailable." };
+  }
+  if (!approvedSnapshot || !isRecord(approvedSnapshot)) {
+    return { ok: false, error: "The exact approved rubric snapshot is unavailable." };
+  }
+  if (
+    !isNonWhitespaceIdentifier(approvedSnapshot.rubricId) ||
+    !isNonWhitespaceIdentifier(approvedSnapshot.assessmentId) ||
+    !isNonWhitespaceIdentifier(approvedSnapshot.questionId) ||
+    !Number.isSafeInteger(approvedSnapshot.version) ||
+    approvedSnapshot.version < 1 ||
+    typeof approvedSnapshot.approvedAt !== "string" ||
+    !Number.isFinite(Date.parse(approvedSnapshot.approvedAt)) ||
+    !isNonWhitespaceIdentifier(approvedSnapshot.approvedBy)
+  ) {
+    return { ok: false, error: "The approved rubric snapshot has an invalid identity or approval record." };
+  }
+  if (
+    ("approved" in approvedSnapshot && approvedSnapshot.approved !== true) ||
+    ("approvalStatus" in approvedSnapshot && approvedSnapshot.approvalStatus !== "APPROVED")
+  ) {
+    return { ok: false, error: "The supplied rubric snapshot is not marked as approved." };
+  }
+  if (
+    approvedSnapshot.assessmentId !== decisionTimeBinding.assessment_id ||
+    approvedSnapshot.questionId !== decisionTimeBinding.question_id ||
+    approvedSnapshot.rubricId !== decisionTimeBinding.rubric_id ||
+    approvedSnapshot.version !== decisionTimeBinding.rubric_version
+  ) {
+    return { ok: false, error: "The approved rubric snapshot does not match the decision-time binding." };
+  }
+  if (
+    !isRecord(approvedSnapshot.question) ||
+    typeof approvedSnapshot.question.prompt !== "string" ||
+    !approvedSnapshot.question.prompt.trim() ||
+    approvedSnapshot.question.prompt !== question.prompt
+  ) {
+    return { ok: false, error: "The selected question text does not match the approved rubric snapshot." };
+  }
+  if (!Array.isArray(approvedSnapshot.question.criteria) || approvedSnapshot.question.criteria.length === 0) {
+    return { ok: false, error: "The approved rubric snapshot has no criterion definitions." };
+  }
+
+  const mappedCriteria = buildFeedbackCriteria(
+    approvedSnapshot.question.criteria,
+    criterionStatuses,
+    partialMarks,
+  );
+  if (!mappedCriteria.ok) return mappedCriteria;
+
+  return {
+    ok: true,
+    binding: {
+      assessment_id: decisionTimeBinding.assessment_id,
+      question_id: decisionTimeBinding.question_id,
+      rubric_id: decisionTimeBinding.rubric_id,
+      rubric_version: decisionTimeBinding.rubric_version,
+    },
+    criteria: mappedCriteria.criteria,
+  };
+}
+
+/**
+ * Captures decision inputs before retrieval; this does not prove the result remains current
+ * when later displayed or released. Requests the bound version only, with no latest fallback.
+ */
+export async function loadBoundFeedbackCriteria(
+  assessment: Pick<Assessment, "id" | "questions">,
+  question: Pick<Question, "id" | "prompt">,
+  decisionTimeBinding: FeedbackRubricBinding | null | undefined,
+  criterionStatuses: Readonly<Record<string, CriterionStatusSelection>>,
+  partialMarks: Readonly<Record<string, number | undefined>>,
+  loadExactApprovedRubric: FeedbackApprovedRubricLoader,
+): Promise<FeedbackRubricBindingResult> {
+  const bindingError = validateDecisionTimeRubricBinding(assessment, question, decisionTimeBinding);
+  if (bindingError) return { ok: false, error: bindingError };
+  if (!decisionTimeBinding) {
+    return { ok: false, error: "The decision-time approved-rubric binding is unavailable." };
+  }
+  if (typeof loadExactApprovedRubric !== "function") {
+    return { ok: false, error: "An exact-version approved-rubric loader is required." };
+  }
+
+  const capturedAssessment = {
+    id: assessment.id,
+    questions: assessment.questions.map((candidate) =>
+      isRecord(candidate)
+        ? { id: candidate.id, prompt: candidate.prompt }
+        : candidate,
+    ),
+  };
+  const capturedQuestion = { id: question.id, prompt: question.prompt };
+  const capturedBinding = { ...decisionTimeBinding };
+  const capturedCriterionStatuses = { ...criterionStatuses };
+  const capturedPartialMarks = { ...partialMarks };
+  const capturedBindingError = validateDecisionTimeRubricBinding(
+    capturedAssessment,
+    capturedQuestion,
+    capturedBinding,
+  );
+  if (capturedBindingError) return { ok: false, error: capturedBindingError };
+
+  let approvedSnapshot: ApprovedRubric | null;
+  try {
+    approvedSnapshot = await loadExactApprovedRubric(
+      {
+        assessmentId: capturedBinding.assessment_id,
+        questionId: capturedBinding.question_id,
+        version: capturedBinding.rubric_version,
+      },
+    );
+  } catch {
+    return { ok: false, error: "The exact approved rubric version could not be retrieved." };
+  }
+
+  return buildBoundFeedbackCriteria(
+    capturedAssessment,
+    capturedQuestion,
+    capturedBinding,
+    approvedSnapshot,
+    capturedCriterionStatuses,
+    capturedPartialMarks,
+  );
 }
 
 export type FeedbackAnswerEvidenceStatus =

@@ -1,11 +1,13 @@
 """Provider-independent data contracts for Module 4 feedback generation."""
 
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from app.schemas.approved_rubric import ApprovedRubricResponse
 
 
 PositiveMark = Annotated[Decimal, Field(gt=0, allow_inf_nan=False)]
@@ -253,6 +255,171 @@ def validate_feedback_request_source_binding(
             + ", ".join(mismatched_fields)
             + "."
         )
+
+
+def _rubric_snapshot_mark(value: object, field_name: str) -> Decimal:
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} contains a boolean instead of a numeric mark.")
+    try:
+        mark = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name} contains an invalid numeric mark.") from exc
+    if not mark.is_finite():
+        raise ValueError(f"{field_name} contains a non-finite numeric mark.")
+    return mark
+
+
+def _validate_rubric_snapshot_identifier(value: object, field_name: str) -> str:
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError(f"The approved rubric snapshot has an invalid {field_name}.")
+    return value
+
+
+def validate_feedback_request_rubric_snapshot(
+    request: FeedbackRequest,
+    expected_approved_rubric: ApprovedRubricResponse | None,
+) -> None:
+    """Compare request content with an independently retrieved approved snapshot.
+
+    Credit values are compared as sorted numeric lists: ordering is non-semantic,
+    while duplicate values and their counts are preserved. Numeric conversion uses
+    Decimal(str(...)) and performs no rounding or tolerance-based comparison.
+    Descriptions and question text are compared exactly after the existing request
+    model's whitespace stripping; no case-folding or other text normalization is applied.
+    """
+    if not isinstance(request, FeedbackRequest):
+        raise ValueError("A validated feedback request is required for rubric comparison.")
+    if expected_approved_rubric is None or not isinstance(
+        expected_approved_rubric,
+        ApprovedRubricResponse,
+    ):
+        raise ValueError("An independently retrieved approved rubric snapshot is required.")
+
+    try:
+        validated_request = FeedbackRequest.model_validate(request.model_dump(mode="python"))
+        approved_rubric = ApprovedRubricResponse.model_validate(
+            expected_approved_rubric.model_dump(mode="python")
+        )
+    except ValidationError as exc:
+        raise ValueError("The feedback request or approved rubric snapshot is invalid.") from exc
+
+    source_assessment_id = _validate_rubric_snapshot_identifier(
+        approved_rubric.assessmentId,
+        "assessment ID",
+    )
+    source_question_id = _validate_rubric_snapshot_identifier(
+        approved_rubric.questionId,
+        "question ID",
+    )
+    source_rubric_id = _validate_rubric_snapshot_identifier(
+        approved_rubric.rubricId,
+        "rubric ID",
+    )
+    if (
+        not isinstance(approved_rubric.version, int)
+        or isinstance(approved_rubric.version, bool)
+        or approved_rubric.version < 1
+    ):
+        raise ValueError("The approved rubric snapshot has an invalid version.")
+    if not approved_rubric.approvedBy.strip():
+        raise ValueError("The approved rubric snapshot has no approval owner.")
+    if not approved_rubric.question.prompt.strip():
+        raise ValueError("The approved rubric snapshot has no question text.")
+
+    identity_mismatches = [
+        name
+        for name, request_value, snapshot_value in (
+            ("assessment_id", validated_request.assessment_id, source_assessment_id),
+            ("question_id", validated_request.question_id, source_question_id),
+            ("rubric_id", validated_request.rubric_id, source_rubric_id),
+            ("rubric_version", validated_request.rubric_version, approved_rubric.version),
+        )
+        if request_value != snapshot_value
+    ]
+    if identity_mismatches:
+        raise ValueError(
+            "Feedback request does not match the approved rubric snapshot fields: "
+            + ", ".join(identity_mismatches)
+            + "."
+        )
+    if validated_request.question_text != approved_rubric.question.prompt:
+        raise ValueError("Feedback question text does not match the approved rubric question snapshot.")
+
+    approved_criteria = approved_rubric.question.criteria
+    if not approved_criteria:
+        raise ValueError("The approved rubric snapshot has no criterion definitions.")
+
+    approved_by_id = {}
+    for criterion in approved_criteria:
+        criterion_id = _validate_rubric_snapshot_identifier(criterion.id, "criterion ID")
+        if criterion_id in approved_by_id:
+            raise ValueError("The approved rubric snapshot contains duplicate criterion IDs.")
+
+        maximum = _rubric_snapshot_mark(
+            criterion.maxMarks,
+            f"Approved criterion {criterion_id} maximum marks",
+        )
+        if maximum <= 0:
+            raise ValueError(f"Approved criterion {criterion_id} has a non-positive maximum.")
+        if not criterion.description.strip():
+            raise ValueError(f"Approved criterion {criterion_id} has no description.")
+
+        credits = [
+            _rubric_snapshot_mark(value, f"Approved criterion {criterion_id} credit values")
+            for value in criterion.allowedPartialCredits
+        ]
+        if any(value < 0 or value > maximum for value in credits):
+            raise ValueError(f"Approved criterion {criterion_id} has credit outside its maximum.")
+
+        approved_by_id[criterion_id] = (criterion, maximum, sorted(credits))
+
+    request_by_id = {criterion.criterion_id: criterion for criterion in validated_request.criteria}
+    if len(request_by_id) != len(validated_request.criteria):
+        raise ValueError("Feedback request contains duplicate criterion IDs.")
+    if request_by_id.keys() != approved_by_id.keys():
+        unknown = request_by_id.keys() - approved_by_id.keys()
+        missing = approved_by_id.keys() - request_by_id.keys()
+        details = []
+        if unknown:
+            details.append("unknown criteria: " + ", ".join(sorted(unknown)))
+        if missing:
+            details.append("missing criteria: " + ", ".join(sorted(missing)))
+        raise ValueError("Feedback criteria do not match the approved rubric snapshot (" + "; ".join(details) + ").")
+
+    for criterion_id, submitted in request_by_id.items():
+        approved, approved_maximum, approved_credits = approved_by_id[criterion_id]
+        if submitted.description != approved.description:
+            raise ValueError(f"Criterion {criterion_id} description does not match the approved rubric.")
+
+        submitted_maximum = _rubric_snapshot_mark(
+            submitted.max_marks,
+            f"Submitted criterion {criterion_id} maximum marks",
+        )
+        if submitted_maximum != approved_maximum:
+            raise ValueError(f"Criterion {criterion_id} maximum does not match the approved rubric.")
+
+        submitted_credits = [
+            _rubric_snapshot_mark(value, f"Submitted criterion {criterion_id} credit values")
+            for value in submitted.allowed_partial_marks
+        ]
+        if sorted(submitted_credits) != approved_credits:
+            raise ValueError(f"Criterion {criterion_id} credit values do not match the approved rubric.")
+
+        awarded = _rubric_snapshot_mark(
+            submitted.awarded_marks,
+            f"Submitted criterion {criterion_id} awarded marks",
+        )
+        if submitted.status is CriterionStatus.COVERED:
+            if awarded != approved_maximum:
+                raise ValueError(f"COVERED criterion {criterion_id} must receive the approved maximum.")
+        elif submitted.status is CriterionStatus.MISSING:
+            if awarded != 0:
+                raise ValueError(f"MISSING criterion {criterion_id} must receive zero marks.")
+        elif not (
+            0 < awarded < approved_maximum
+            and awarded in {value for value in approved_credits if 0 < value < approved_maximum}
+        ):
+            raise ValueError(f"PARTIAL criterion {criterion_id} does not use approved intermediate credit.")
 
 
 class FeedbackDraft(BaseModel):
