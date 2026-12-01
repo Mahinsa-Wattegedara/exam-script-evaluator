@@ -9,6 +9,8 @@ dependencies = [
     "pydantic>=2.10.0,<3.0.0",
     "pydantic-settings>=2.7.0",
     "langgraph==1.2.0",
+    "spade==4.1.4",
+    "greenlet>=3.1",
     "sqlalchemy>=2.0.36",
     "alembic>=1.14.0",
     "httpx>=0.28.0",

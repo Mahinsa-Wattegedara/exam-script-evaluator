@@ -1,5 +1,7 @@
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
+const SESSION_COOKIE_NAME = "ese_session_jwt";
 const SCENARIO_IDS = [
   "agreement_clean",
   "equal_total_dispute",
@@ -42,6 +44,11 @@ export async function POST(request: Request) {
     scenario_id: body.scenario_id,
     ablation_mode: body.ablation_mode,
   };
+  const token = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
+  if (!token) {
+    return NextResponse.json({ error: "Sign in as an Admin to run this demo." }, { status: 401 });
+  }
+
   const backendUrl = (process.env.BACKEND_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 
   try {
@@ -49,23 +56,25 @@ export async function POST(request: Request) {
       `${backendUrl}/api/v1/admin/agent-demo/simulations`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(90000),
       },
     );
 
-    let responseBody: unknown;
-    try {
-      responseBody = await backendResponse.json();
-    } catch {
-      return NextResponse.json(
-        { error: "The simulation backend returned an invalid response." },
-        { status: 502 },
-      );
-    }
-
     if (!backendResponse.ok) {
+      let responseBody: unknown;
+      try {
+        responseBody = await backendResponse.json();
+      } catch {
+        return NextResponse.json(
+          { error: "The simulation backend returned an invalid response." },
+          { status: 502 },
+        );
+      }
       const message =
         isRecord(responseBody) && typeof responseBody.detail === "string"
           ? responseBody.detail
@@ -73,7 +82,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: message }, { status: backendResponse.status });
     }
 
-    return NextResponse.json(responseBody);
+    if (!backendResponse.body) {
+      return NextResponse.json(
+        { error: "The simulation backend returned no event stream." },
+        { status: 502 },
+      );
+    }
+
+    return new Response(backendResponse.body, {
+      status: backendResponse.status,
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no",
+      },
+    });
   } catch (error) {
     const detail = error instanceof Error ? error.message : "Unknown connection error.";
     return NextResponse.json(
