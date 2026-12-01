@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import unittest
@@ -5,11 +6,13 @@ from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
 
 import httpx
+import jwt
 
 from app.main import app
-from app.schemas.auth import SessionUserSchema
+from app.schemas.auth import RegisterRequestSchema, SessionUserSchema
 from app.services.email_service import resolve_reset_base_url
 from app.services.crypto_service import (
+    _get_jwt_secret,
     hash_password,
     sign_password_reset_token,
     sign_session_jwt,
@@ -17,6 +20,7 @@ from app.services.crypto_service import (
     verify_password_reset_token,
     verify_session_jwt,
 )
+from app.services.supabase_auth import authenticate_with_supabase, register_user_in_supabase
 
 
 class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
@@ -103,6 +107,7 @@ class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
             "username": "lecturer.perera",
             "email": "perera@example.com",
             "display_name": "K. Perera",
+            "is_active": True,
             "password_hash": hash_password("OldPassword123"),
         }
         email_payloads = []
@@ -118,12 +123,22 @@ class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
                 pass
 
             async def get(self, url, **kwargs):
-                return httpx.Response(200, json=[user_row])
+                return httpx.Response(200, json=[dict(user_row)])
 
             async def patch(self, url, **kwargs):
+                qs = parse_qs(urlparse(url).query)
+                uid_filter = (qs.get("user_id") or [""])[0]
+                active_filter = (qs.get("is_active") or [""])[0]
+                hash_filter = (qs.get("password_hash") or [""])[0]
+                if (
+                    uid_filter != f"eq.{user_row['user_id']}"
+                    or active_filter != "eq.true"
+                    or hash_filter != f"eq.{user_row['password_hash']}"
+                ):
+                    return httpx.Response(200, json=[])
                 body = kwargs.get("json") or {}
                 user_row["password_hash"] = body["password_hash"]
-                return httpx.Response(200, json=[user_row])
+                return httpx.Response(200, json=[dict(user_row)])
 
             async def post(self, url, **kwargs):
                 email_payloads.append(kwargs.get("json"))
@@ -201,3 +216,139 @@ class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
                 resolve_reset_base_url("http://localhost:3000"),
                 "http://localhost:3000",
             )
+
+    async def test_concurrent_password_reset_allows_at_most_one_success(self):
+        initial_hash = hash_password("InitialPass!123")
+        user_row = {
+            "user_id": "22222222-2222-2222-2222-222222222222",
+            "username": "lecturer.race",
+            "email": "race@example.com",
+            "display_name": "Race User",
+            "is_active": True,
+            "password_hash": initial_hash,
+        }
+        reset_token = sign_password_reset_token(user_row["user_id"], user_row["username"], initial_hash)
+        get_barrier_count = 0
+        both_gets_done = asyncio.Event()
+
+        class ConcurrentFakeHttpClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                pass
+
+            async def get(self, url, **kwargs):
+                nonlocal get_barrier_count
+                snapshot = dict(user_row)
+                get_barrier_count += 1
+                if get_barrier_count >= 2:
+                    both_gets_done.set()
+                await both_gets_done.wait()
+                return httpx.Response(200, json=[snapshot])
+
+            async def patch(self, url, **kwargs):
+                qs = parse_qs(urlparse(url).query)
+                uid_filter = (qs.get("user_id") or [""])[0]
+                active_filter = (qs.get("is_active") or [""])[0]
+                hash_filter = (qs.get("password_hash") or [""])[0]
+                if (
+                    uid_filter != f"eq.{user_row['user_id']}"
+                    or active_filter != "eq.true"
+                    or hash_filter != f"eq.{user_row['password_hash']}"
+                ):
+                    return httpx.Response(200, json=[])
+                body = kwargs.get("json") or {}
+                user_row["password_hash"] = body["password_hash"]
+                return httpx.Response(200, json=[dict(user_row)])
+
+        with patch("app.services.supabase_auth.httpx.AsyncClient", ConcurrentFakeHttpClient):
+            res1, res2 = await asyncio.gather(
+                self.client.post(
+                    "/api/v1/auth/reset-password",
+                    json={"token": reset_token, "newPassword": "WinnerPassword!1"},
+                ),
+                self.client.post(
+                    "/api/v1/auth/reset-password",
+                    json={"token": reset_token, "newPassword": "LoserPassword!2"},
+                ),
+            )
+
+        statuses = sorted([res1.status_code, res2.status_code])
+        self.assertEqual(statuses, [200, 400])
+        loser = res1 if res1.status_code == 400 else res2
+        winner_pw = "WinnerPassword!1" if res1.status_code == 200 else "LoserPassword!2"
+        loser_pw = "LoserPassword!2" if res1.status_code == 200 else "WinnerPassword!1"
+        self.assertIn("already been used", loser.json()["error"].lower())
+        self.assertTrue(verify_password(winner_pw, user_row["password_hash"]))
+        self.assertFalse(verify_password(loser_pw, user_row["password_hash"]))
+
+    async def test_missing_or_empty_jwt_secret_fails_closed(self):
+        user = SessionUserSchema(username="alice.teacher", displayName="Alice", role="TEACHER")
+        valid_tok = sign_session_jwt(user)
+        whitespace_tok = jwt.encode(
+            {"sub": "alice.teacher", "username": "alice.teacher", "displayName": "Alice", "role": "TEACHER"},
+            "   ",
+            algorithm="HS256",
+        )
+        # Even with a valid secret configured, empty/whitespace/wrong-secret tokens are rejected
+        self.assertIsNone(verify_session_jwt(whitespace_tok))
+        self.assertIsNone(verify_session_jwt(""))
+        self.assertIsNone(verify_session_jwt("   "))
+
+        # Test empty, whitespace, and completely unset AUTH_JWT_SECRET
+        for bad_env in ({"AUTH_JWT_SECRET": ""}, {"AUTH_JWT_SECRET": "   "}, {}):
+            clean_env = {k: v for k, v in os.environ.items() if k != "AUTH_JWT_SECRET"}
+            clean_env.update(bad_env)
+            with patch.dict(os.environ, clean_env, clear=True):
+                with self.assertRaises(RuntimeError):
+                    _get_jwt_secret()
+                with self.assertRaises(RuntimeError):
+                    sign_session_jwt(user)
+                self.assertIsNone(verify_session_jwt(valid_tok))
+                self.assertIsNone(verify_session_jwt(whitespace_tok))
+                self.assertIsNone(verify_password_reset_token("any.token.here"))
+
+                # When secret is missing, register fails closed cleanly before DB write
+                ok_reg, u_reg, t_reg, err_reg = await register_user_in_supabase(
+                    RegisterRequestSchema(username="new.teacher", password="Password!123", role="TEACHER")
+                )
+                self.assertFalse(ok_reg)
+                self.assertIsNone(u_reg)
+                self.assertIsNone(t_reg)
+                self.assertIn("AUTH_JWT_SECRET", err_reg or "")
+
+                # Login with active DB user also fails closed cleanly when secret is missing
+                class ActiveLoginClient:
+                    def __init__(self, *args, **kwargs):
+                        pass
+
+                    async def __aenter__(self):
+                        return self
+
+                    async def __aexit__(self, *args):
+                        pass
+
+                    async def get(self, url, **kwargs):
+                        return httpx.Response(
+                            200,
+                            json=[
+                                {
+                                    "username": "alice.teacher",
+                                    "display_name": "Alice",
+                                    "role": "TEACHER",
+                                    "password_hash": hash_password("Pass!123"),
+                                    "is_active": True,
+                                }
+                            ],
+                        )
+
+                with patch("app.services.supabase_auth.httpx.AsyncClient", ActiveLoginClient):
+                    ok_l, u_l, t_l, err_l = await authenticate_with_supabase("alice.teacher", "Pass!123", "TEACHER")
+                self.assertFalse(ok_l)
+                self.assertIsNone(u_l)
+                self.assertIsNone(t_l)
+                self.assertIn("AUTH_JWT_SECRET", err_l or "")

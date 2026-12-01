@@ -18,6 +18,16 @@ type StorageSummary = {
   lastPurgeBy: string | null;
 };
 
+type ManagedTeacher = {
+  userId: string;
+  username: string;
+  email: string;
+  displayName: string;
+  isActive: boolean;
+  isProtectedDemo: boolean;
+  createdAt?: string;
+};
+
 const ACCOUNTS_KEY = "scriptx-admin-demo-accounts-v1";
 const RUNTIME_KEY = "scriptx-admin-runtime-v1";
 
@@ -78,6 +88,19 @@ function AdminDashboardContent() {
 
   // Save feedback
   const [runtimeSavedMsg, setRuntimeSavedMsg] = useState<string | null>(null);
+
+  // Admin-provisioned Supabase teacher accounts
+  const [teachers, setTeachers] = useState<ManagedTeacher[]>([]);
+  const [teachersLoading, setTeachersLoading] = useState(false);
+  const [teachersError, setTeachersError] = useState<string | null>(null);
+  const [teacherModalOpen, setTeacherModalOpen] = useState(false);
+  const [teacherDisplayName, setTeacherDisplayName] = useState("");
+  const [teacherUsername, setTeacherUsername] = useState("");
+  const [teacherEmail, setTeacherEmail] = useState("");
+  const [teacherPassword, setTeacherPassword] = useState("");
+  const [teacherBusy, setTeacherBusy] = useState(false);
+  const [teacherFormError, setTeacherFormError] = useState("");
+  const [teacherFeedback, setTeacherFeedback] = useState<{ tone: "green" | "red"; text: string } | null>(null);
 
   useEffect(() => {
     try {
@@ -200,6 +223,99 @@ function AdminDashboardContent() {
       loadStorageSummary();
     }
   }, [activeTab, loadStorageSummary]);
+
+  const loadTeachers = useCallback(async () => {
+    setTeachersLoading(true);
+    setTeachersError(null);
+    try {
+      const res = await fetch("/api/admin/teachers", { cache: "no-store" });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        teachers?: ManagedTeacher[];
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.ok) {
+        setTeachersError(data?.error || `Could not load teacher accounts (${res.status})`);
+      } else {
+        setTeachers(Array.isArray(data.teachers) ? data.teachers : []);
+      }
+    } catch {
+      setTeachersError("Could not reach backend teacher service.");
+    } finally {
+      setTeachersLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === "accounts") {
+      loadTeachers();
+    }
+  }, [activeTab, loadTeachers]);
+
+  async function handleCreateTeacher(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanUsername = teacherUsername.trim();
+    const cleanName = teacherDisplayName.trim() || cleanUsername;
+    const cleanEmail = teacherEmail.trim();
+    if (!cleanUsername || !cleanEmail || teacherPassword.length < 8) {
+      setTeacherFormError("Username, work email, and an initial password (min 8 chars) are required.");
+      return;
+    }
+    setTeacherBusy(true);
+    setTeacherFormError("");
+    try {
+      const res = await fetch("/api/admin/teachers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: cleanUsername,
+          displayName: cleanName,
+          email: cleanEmail,
+          password: teacherPassword,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!res.ok || !data?.ok) {
+        setTeacherFormError(data?.error || `Could not create teacher (${res.status})`);
+        return;
+      }
+      setTeacherModalOpen(false);
+      setTeacherDisplayName("");
+      setTeacherUsername("");
+      setTeacherEmail("");
+      setTeacherPassword("");
+      setTeacherFeedback({
+        tone: "green",
+        text: `Provisioned teacher account ${cleanName} (${cleanUsername}). They can now sign in from the login page.`,
+      });
+      await loadTeachers();
+    } catch {
+      setTeacherFormError("Could not reach backend teacher provisioning service.");
+    } finally {
+      setTeacherBusy(false);
+    }
+  }
+
+  async function handleRemoveTeacher(username: string) {
+    setTeacherBusy(true);
+    setTeacherFeedback(null);
+    try {
+      const res = await fetch(`/api/admin/teachers?username=${encodeURIComponent(username)}`, {
+        method: "DELETE",
+      });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!res.ok || !data?.ok) {
+        setTeacherFeedback({ tone: "red", text: data?.error || `Could not remove teacher (${res.status})` });
+        return;
+      }
+      setTeacherFeedback({ tone: "green", text: `Removed teacher account "${username}".` });
+      await loadTeachers();
+    } catch {
+      setTeacherFeedback({ tone: "red", text: "Could not reach backend teacher provisioning service." });
+    } finally {
+      setTeacherBusy(false);
+    }
+  }
 
   async function handlePurgeAll() {
     if (purgeConfirmText.trim() !== PURGE_CONFIRMATION) return;
@@ -372,6 +488,171 @@ function AdminDashboardContent() {
             Open remaining work
           </button>
         </div>
+
+        {/* Admin-Provisioned Teacher Accounts (Supabase) */}
+        <div className="rounded-2xl border border-border bg-white shadow-2xs overflow-hidden">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border px-6 py-4">
+            <div>
+              <h2 className="text-base font-semibold text-ink">Provisioned teacher accounts</h2>
+              <p className="text-xs text-muted mt-0.5">
+                Only System Administrators can create or remove Teacher accounts. Teacher self-registration and self-service password reset are disabled.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setTeacherDisplayName("");
+                setTeacherUsername("");
+                setTeacherEmail("");
+                setTeacherPassword("");
+                setTeacherFormError("");
+                setTeacherModalOpen(true);
+              }}
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-sidebar px-4 text-xs font-semibold text-white hover:bg-deep transition cursor-pointer"
+            >
+              + Create teacher account
+            </button>
+          </div>
+
+          {teacherFeedback && (
+            <div className="px-6 pt-4">
+              <Alert tone={teacherFeedback.tone} title={teacherFeedback.tone === "green" ? "Updated" : "Action failed"}>
+                {teacherFeedback.text}
+              </Alert>
+            </div>
+          )}
+
+          {teachersError ? (
+            <div className="p-6">
+              <Alert tone="amber" title="Could not load teacher accounts">
+                {teachersError}
+              </Alert>
+            </div>
+          ) : teachersLoading ? (
+            <div className="p-6 text-sm text-muted">Loading teacher accounts from Supabase…</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-border bg-bg text-[13px] font-semibold text-muted">
+                    <th className="px-6 py-2.5">Display Name</th>
+                    <th className="px-6 py-2.5">Username</th>
+                    <th className="px-6 py-2.5">Work Email</th>
+                    <th className="px-6 py-2.5">Status</th>
+                    <th className="px-6 py-2.5">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border text-sm text-ink">
+                  {teachers.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-6 py-5 text-muted">
+                        No teacher accounts found in Supabase yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    teachers.map((t) => (
+                      <tr key={t.userId || t.username} className="hover:bg-bg/70 transition-colors">
+                        <td className="px-6 py-4 font-medium whitespace-nowrap">{t.displayName}</td>
+                        <td className="px-6 py-4 font-mono text-secondary whitespace-nowrap">{t.username}</td>
+                        <td className="px-6 py-4 text-secondary whitespace-nowrap">{t.email}</td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                              t.isActive ? "bg-emerald-100 text-ink" : "bg-slate-100 text-secondary"
+                            }`}
+                          >
+                            <span className={`size-1.5 rounded-full ${t.isActive ? "bg-emerald-500" : "bg-slate-400"}`} />
+                            {t.isActive ? "Active" : "Inactive"}
+                          </span>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          {t.isProtectedDemo ? (
+                            <span className="text-xs font-medium text-muted">Protected demo</span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={teacherBusy}
+                              onClick={() => handleRemoveTeacher(t.username)}
+                              className="text-xs font-semibold text-rose-700 hover:underline disabled:opacity-50 cursor-pointer"
+                            >
+                              Remove teacher
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Create Teacher Modal */}
+        <Modal
+          open={teacherModalOpen}
+          title="Create teacher account"
+          onClose={() => {
+            if (!teacherBusy) setTeacherModalOpen(false);
+          }}
+        >
+          <form onSubmit={handleCreateTeacher} className="space-y-4">
+            {teacherFormError && <Alert tone="red" title="Validation">{teacherFormError}</Alert>}
+            <div>
+              <label className="block text-xs font-semibold text-secondary mb-1">Full / Display Name</label>
+              <input
+                type="text"
+                value={teacherDisplayName}
+                onChange={(e) => setTeacherDisplayName(e.target.value)}
+                placeholder="e.g. Dr. K. Perera"
+                required
+                className="w-full h-11 rounded-xl border border-border px-3 text-sm text-ink focus:border-primary-text focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-secondary mb-1">Username</label>
+              <input
+                type="text"
+                value={teacherUsername}
+                onChange={(e) => setTeacherUsername(e.target.value)}
+                placeholder="e.g. dr.perera"
+                required
+                className="w-full h-11 rounded-xl border border-border px-3 font-mono text-sm text-ink focus:border-primary-text focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-secondary mb-1">Work Email</label>
+              <input
+                type="email"
+                value={teacherEmail}
+                onChange={(e) => setTeacherEmail(e.target.value)}
+                placeholder="perera@uom.lk"
+                required
+                className="w-full h-11 rounded-xl border border-border px-3 text-sm text-ink focus:border-primary-text focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-secondary mb-1">Initial Password (min 8 chars)</label>
+              <input
+                type="password"
+                value={teacherPassword}
+                onChange={(e) => setTeacherPassword(e.target.value)}
+                placeholder="••••••••••••"
+                required
+                minLength={8}
+                className="w-full h-11 rounded-xl border border-border px-3 text-sm text-ink focus:border-primary-text focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
+              <Button type="button" variant="secondary" disabled={teacherBusy} onClick={() => setTeacherModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={teacherBusy}>
+                {teacherBusy ? "Creating…" : "Provision teacher"}
+              </Button>
+            </div>
+          </form>
+        </Modal>
 
         {/* Demo Accounts Table Card */}
         <div className="overflow-hidden rounded-2xl border border-border bg-white shadow-2xs">

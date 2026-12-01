@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
 const SCENARIO_IDS = [
@@ -20,6 +21,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export async function POST(request: Request) {
+  const token = (await cookies()).get("ese_session_jwt")?.value;
+  if (!token) {
+    return NextResponse.json({ error: "Administrator session required." }, { status: 401 });
+  }
+
   let body: unknown;
   try {
     body = await request.json();
@@ -49,7 +55,10 @@ export async function POST(request: Request) {
       `${backendUrl}/api/v1/admin/agent-demo/simulations`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(15000),
       },

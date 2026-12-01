@@ -1,15 +1,27 @@
 import copy
 import json
+import os
 import unittest
 from unittest.mock import AsyncMock, patch
 
 import httpx
 
 from app.main import app
+from app.schemas.auth import SessionUserSchema
 from app.schemas.module2 import RubricDraftRequest
+from app.services.crypto_service import sign_session_jwt
 from app.services.rubric_agent import create_rubric_draft
 from app.services.rubric_draft import RubricCandidate
 from app.services.rubric_validation import check_rubric_source, check_source_consistency, parse_rubric_questions
+
+
+def _teacher_headers():
+    user = SessionUserSchema(username="teacher-one", displayName="Teacher", role="TEACHER")
+    return {"Authorization": "Bearer " + sign_session_jwt(user)}
+
+
+async def _accept_active_user(user):
+    return True, user, 200, None
 
 
 def draft():
@@ -132,6 +144,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             with (
                 patch("app.main.review_configured", return_value=False),
+                patch("app.services.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
                 patch("app.services.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
                 patch("app.services.rubric_draft._call_gemini_vision_json") as ocr,
                 patch("app.services.rubric_agent.generate_rubric_candidate") as generator,
@@ -141,10 +154,11 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
                     ("ocr-test", {"text": source, "unreadable": False}),
                 ]
                 path = "/api/v1/module2/rubric/draft-from-script"
-                unreadable = await client.post(path, json=payload)
+                headers = _teacher_headers()
+                unreadable = await client.post(path, json=payload, headers=headers)
                 self.assertEqual(unreadable.status_code, 422)
                 self.assertIn("Upload a clearer scan", unreadable.json()["detail"])
-                preview = await client.post(path, json=payload)
+                preview = await client.post(path, json=payload, headers=headers)
                 self.assertEqual(preview.status_code, 200, preview.text)
                 self.assertEqual(preview.json(), {"transcript": f"[Page 1]\n{source}"})
                 generator.assert_not_called()
@@ -187,7 +201,8 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         candidate = RubricCandidate(json.dumps(invalid), "test", "openrouter", "test")
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             with (
-                patch.dict("os.environ", {"RUBRIC_MAX_ATTEMPTS": "2"}),
+                patch.dict(os.environ, {"RUBRIC_MAX_ATTEMPTS": "2", "AUTH_JWT_SECRET": "test-only-rubric-draft-secret-at-least-32-bytes"}),
+                patch("app.services.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
                 patch("app.main.review_configured", return_value=False),
                 patch("app.services.rubric_agent.read_rubric_source", return_value=(source, "gemini-ocr")) as ocr,
                 patch("app.services.rubric_agent.generate_rubric_candidate", return_value=candidate) as generator,
@@ -195,6 +210,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
                 response = await client.post(
                     "/api/v1/module2/rubric/draft-from-script",
                     json={"pages": [{"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIQ=="}]},
+                    headers=_teacher_headers(),
                 )
 
         self.assertEqual(response.status_code, 422, response.text)
@@ -221,13 +237,16 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         ]
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             with (
+                patch.dict(os.environ, {"AUTH_JWT_SECRET": "test-only-rubric-draft-secret-at-least-32-bytes"}),
+                patch("app.services.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
                 patch("app.main.review_configured", return_value=False),
                 patch("app.services.rubric_agent.read_rubric_source", return_value=(source, "gemini-ocr")) as ocr,
                 patch("app.services.rubric_agent.generate_rubric_candidate") as generator,
             ):
+                headers = _teacher_headers()
                 for payload in requests:
                     with self.subTest(payload=payload):
-                        response = await client.post(path, json=payload)
+                        response = await client.post(path, json=payload, headers=headers)
                         self.assertEqual(response.status_code, 422, response.text)
                         error = response.json()
                         detail = error["detail"]
@@ -244,7 +263,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
 
                 corrected = "Q1. Define encapsulation. [2 marks]\nBundles data and methods."
                 generator.return_value = RubricCandidate(json.dumps(draft()), "test", "openrouter", "test")
-                response = await client.post(path, json={"text": corrected, "pages": []})
+                response = await client.post(path, json={"text": corrected, "pages": []}, headers=headers)
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.json()["transcript"], corrected)
                 self.assertEqual(generator.await_args.args[0], corrected)
@@ -308,6 +327,9 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         upload = {"pages": [{"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIQ=="}]}
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             with (
+                patch.dict(os.environ, {"AUTH_JWT_SECRET": "test-only-rubric-draft-secret-at-least-32-bytes"}),
+                patch("app.services.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
+                patch("app.main.review_configured", return_value=False),
                 patch("app.services.rubric_draft._resolve_env_var", return_value="gemini"),
                 patch("app.services.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
                 patch("app.services.rubric_draft._resolve_gemini_model", return_value="gemini-test"),
@@ -318,7 +340,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
                     ("gemini-draft", invalid),
                     ("gemini-draft", draft()),
                 ]
-                response = await client.post(path, json=upload)
+                response = await client.post(path, json=upload, headers=_teacher_headers())
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["ocrModel"], "gemini-ocr")

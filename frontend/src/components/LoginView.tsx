@@ -23,13 +23,6 @@ export function LoginView({ onBack, onSuccess }: LoginViewProps) {
   const [forgotMessage, setForgotMessage] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
 
-  function fillDemo(user: string, pass: string, r: UserRole) {
-    setUsername(user);
-    setPassword(pass);
-    setRole(r);
-    setError("");
-  }
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (mode === "forgot") {
@@ -82,7 +75,7 @@ export function LoginView({ onBack, onSuccess }: LoginViewProps) {
               username,
               email: email.trim() || undefined,
               password,
-              role,
+              role: "STUDENT",
               displayName: displayName.trim() || username.trim(),
             });
       if (!res.ok) {
@@ -144,65 +137,29 @@ export function LoginView({ onBack, onSuccess }: LoginViewProps) {
               {mode === "signin"
                 ? "Log in"
                 : mode === "signup"
-                  ? "Create account"
-                  : "Reset your password"}
+                  ? "Create student account"
+                  : "Reset student password"}
             </h2>
             <p className="text-sm text-secondary mt-1">
               {mode === "forgot"
-                ? "Enter your registered work email or username. We will send you a 15-minute recovery link."
-                : "Use your work account. Role is set on your profile."}
+                ? "Enter your registered student email or index number. Teacher & Admin passwords are managed by the System Administrator."
+                : mode === "signup"
+                  ? "Student self-registration only. Teacher accounts are provisioned by the System Administrator."
+                  : "Use your work account. Role is set on your profile."}
             </p>
           </div>
 
-          {/* Quick Demo Credentials (Login only) */}
+          {/* Role Pill Switcher (Login supports all 3 roles; public self-registration is Student-only) */}
           {mode === "signin" && (
-            <div className="bg-bg border border-border/90 rounded-xl p-3">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-2">
-                Instant Demo Logins
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => fillDemo("dr.silva", "Teacher@123", "TEACHER")}
-                  className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-primary-tint text-primary-text hover:bg-primary-tint border border-border transition-colors cursor-pointer"
-                >
-                  Teacher (Dr. Silva)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fillDemo("245001K", "Student@123", "STUDENT")}
-                  className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 transition-colors cursor-pointer"
-                >
-                  Student (Kasun)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fillDemo("admin", "Admin@123", "ADMIN")}
-                  className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-primary-tint text-secondary hover:bg-border border border-border transition-colors cursor-pointer"
-                >
-                  Admin
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Role Pill Switcher (Administrator login allowed; self-registration restricted to Teacher / Student) */}
-          {mode !== "forgot" && (
             <div>
               <label className="block text-xs font-semibold text-secondary mb-1.5">Workspace Role</label>
-              <div
-                className={`grid ${mode === "signin" ? "grid-cols-3" : "grid-cols-2"} gap-1.5 bg-bg p-1 rounded-xl border border-border`}
-              >
-                {(mode === "signin"
-                  ? ([
-                      { value: "TEACHER", label: "Teacher" },
-                      { value: "STUDENT", label: "Student" },
-                      { value: "ADMIN", label: "Administrator" },
-                    ] as const)
-                  : ([
-                      { value: "TEACHER", label: "Teacher" },
-                      { value: "STUDENT", label: "Student" },
-                    ] as const)
+              <div className="grid grid-cols-3 gap-1.5 bg-bg p-1 rounded-xl border border-border">
+                {(
+                  [
+                    { value: "TEACHER", label: "Teacher" },
+                    { value: "STUDENT", label: "Student" },
+                    { value: "ADMIN", label: "Administrator" },
+                  ] as const
                 ).map((opt) => (
                   <button
                     key={opt.value}
@@ -303,7 +260,7 @@ export function LoginView({ onBack, onSuccess }: LoginViewProps) {
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="block text-sm font-semibold text-ink">Password</label>
-                    {mode === "signin" && (
+                    {mode === "signin" && role === "STUDENT" && (
                       <button
                         type="button"
                         onClick={() => {
@@ -371,29 +328,37 @@ export function LoginView({ onBack, onSuccess }: LoginViewProps) {
           </form>
 
           <div className="flex items-center justify-between text-xs text-secondary pt-2 border-t border-border">
-            <button
-              type="button"
-              onClick={() => {
-                if (mode === "forgot") {
-                  setMode("signin");
-                } else {
-                  const nextMode = mode === "signin" ? "signup" : "signin";
-                  setMode(nextMode);
-                  if (nextMode === "signup" && role === "ADMIN") {
-                    setRole("TEACHER");
+            {mode === "signin" && role !== "STUDENT" ? (
+              <span className="text-secondary">
+                {role === "TEACHER"
+                  ? "Teacher accounts are managed by the System Administrator."
+                  : "Administrator accounts are provisioned internally."}
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  if (mode === "forgot") {
+                    setMode("signin");
+                  } else {
+                    const nextMode = mode === "signin" ? "signup" : "signin";
+                    setMode(nextMode);
+                    if (nextMode === "signup") {
+                      setRole("STUDENT");
+                    }
                   }
-                }
-                setError("");
-                setForgotMessage("");
-              }}
-              className="text-primary-text font-semibold hover:underline cursor-pointer"
-            >
-              {mode === "forgot"
-                ? "← Back to log in"
-                : mode === "signin"
-                  ? "New here? Register account"
-                  : "Already registered? Log in"}
-            </button>
+                  setError("");
+                  setForgotMessage("");
+                }}
+                className="text-primary-text font-semibold hover:underline cursor-pointer"
+              >
+                {mode === "forgot"
+                  ? "← Back to log in"
+                  : mode === "signin"
+                    ? "New student? Register account"
+                    : "Already registered? Log in"}
+              </button>
+            )}
             <span>Help · Terms · Privacy</span>
           </div>
         </div>
