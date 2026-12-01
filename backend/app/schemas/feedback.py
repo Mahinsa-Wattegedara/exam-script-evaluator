@@ -1,5 +1,9 @@
 """Provider-independent data contracts for Module 4 feedback generation."""
 
+import hashlib
+import hmac
+import json
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from enum import Enum
@@ -420,6 +424,396 @@ def validate_feedback_request_rubric_snapshot(
             and awarded in {value for value in approved_credits if 0 < value < approved_maximum}
         ):
             raise ValueError(f"PARTIAL criterion {criterion_id} does not use approved intermediate credit.")
+
+
+_FEEDBACK_INPUT_CANONICAL_FORMAT = "scriptx-module4-feedback-input-v1"
+_SHA256_HEX_LENGTH = hashlib.sha256().digest_size * 2
+_LOWERCASE_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _validated_feedback_request_snapshot(request: FeedbackRequest) -> FeedbackRequest:
+    """Revalidate a detached copy so mutated nested models cannot bypass input checks."""
+
+    if not isinstance(request, FeedbackRequest):
+        raise ValueError("A validated feedback request is required for fingerprinting.")
+    try:
+        request_data = request.model_dump(mode="python")
+        return FeedbackRequest.model_validate(request_data)
+    except (ValidationError, TypeError, ValueError) as exc:
+        raise ValueError("The feedback request is invalid; its input fingerprint cannot be computed.") from exc
+
+
+def _canonical_feedback_decimal(value: Decimal, field_name: str) -> str:
+    """Represent a finite Decimal exactly without context rounding or exponent expansion."""
+
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise ValueError(f"{field_name} must be a finite Decimal value.")
+    if value.is_zero():
+        return "0"
+
+    sign, digits, exponent = value.as_tuple()
+    if not isinstance(exponent, int):
+        raise ValueError(f"{field_name} has an invalid Decimal exponent.")
+
+    significant_digits = list(digits)
+    while significant_digits and significant_digits[-1] == 0:
+        significant_digits.pop()
+        exponent += 1
+
+    coefficient = "".join(str(digit) for digit in significant_digits)
+    sign_prefix = "-" if sign else ""
+    return f"{sign_prefix}{coefficient}e{exponent}"
+
+
+def _canonical_feedback_input_payload(request: FeedbackRequest) -> dict[str, object]:
+    """Build the explicit canonical v1 payload from an already revalidated request."""
+
+    criteria: list[dict[str, object]] = []
+    for criterion in request.criteria:
+        ordered_credits = sorted(criterion.allowed_partial_marks)
+        criteria.append(
+            {
+                "criterion_id": criterion.criterion_id,
+                "description": criterion.description,
+                "max_marks": _canonical_feedback_decimal(
+                    criterion.max_marks,
+                    f"Criterion {criterion.criterion_id} maximum marks",
+                ),
+                "awarded_marks": _canonical_feedback_decimal(
+                    criterion.awarded_marks,
+                    f"Criterion {criterion.criterion_id} awarded marks",
+                ),
+                "status": criterion.status.value,
+                "allowed_partial_marks": [
+                    _canonical_feedback_decimal(
+                        mark,
+                        f"Criterion {criterion.criterion_id} allowed partial marks",
+                    )
+                    for mark in ordered_credits
+                ],
+                "evidence_span_ids": list(criterion.evidence_span_ids),
+            }
+        )
+
+    return {
+        "canonical_format": _FEEDBACK_INPUT_CANONICAL_FORMAT,
+        "source_identity": {
+            "assessment_id": request.assessment_id,
+            "question_id": request.question_id,
+            "answer_id": request.answer_id,
+            "script_code": request.script_code,
+        },
+        "approved_rubric": {
+            "rubric_id": request.rubric_id,
+            "rubric_version": request.rubric_version,
+        },
+        "answer_evidence": {
+            "status": request.answer_evidence_status.value,
+            "transcript_version": request.transcript_version,
+            "approved_transcript": request.approved_transcript,
+            "evidence_spans": [
+                {
+                    "span_id": span.span_id,
+                    "text": span.text,
+                    "region_id": span.region_id,
+                    "page_number": span.page_number,
+                }
+                for span in request.evidence_spans
+            ],
+        },
+        "question_text": request.question_text,
+        "criteria": criteria,
+        "provenance": request.provenance.value,
+    }
+
+
+def compute_feedback_input_fingerprint(request: FeedbackRequest) -> str:
+    """Return a deterministic SHA-256 digest of the revalidated feedback input.
+
+    SHA-256 detects changes to this canonical input; it is not authentication,
+    authorization, proof of approval, or proof that source data is authoritative.
+    """
+
+    snapshot = _validated_feedback_request_snapshot(request)
+    payload = _canonical_feedback_input_payload(snapshot)
+    try:
+        canonical_json = json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+        canonical_bytes = canonical_json.encode("utf-8")
+    except (TypeError, ValueError, UnicodeEncodeError) as exc:
+        raise ValueError("The feedback request cannot be encoded as canonical input.") from exc
+    return hashlib.sha256(canonical_bytes).hexdigest()
+
+
+def feedback_input_matches_fingerprint(
+    request: FeedbackRequest,
+    expected_fingerprint: str | None,
+) -> bool:
+    """Recompute and compare a fingerprint; invalid or missing expectations never match.
+
+    An invalid current request raises ValueError. The expected digest must be
+    exactly 64 lowercase hexadecimal characters. Constant-time comparison reduces
+    comparison timing variance but does not make this fingerprint an authenticator.
+    """
+
+    if (
+        not isinstance(expected_fingerprint, str)
+        or len(expected_fingerprint) != _SHA256_HEX_LENGTH
+        or any(character not in _LOWERCASE_HEX_DIGITS for character in expected_fingerprint)
+    ):
+        return False
+
+    actual_fingerprint = compute_feedback_input_fingerprint(request)
+    return hmac.compare_digest(actual_fingerprint, expected_fingerprint)
+
+
+class FeedbackEligibilityStatus(str, Enum):
+    """Internal outcomes for deciding whether synthetic feedback input may proceed."""
+
+    ELIGIBLE_SYNTHETIC = "eligible_synthetic"
+    BLOCKED_INVALID_INPUT = "blocked_invalid_input"
+    BLOCKED_AUTHENTICATION = "blocked_authentication"
+    BLOCKED_AUTHORIZATION = "blocked_authorization"
+    BLOCKED_ASSESSMENT_OWNERSHIP = "blocked_assessment_ownership"
+    BLOCKED_UNVERIFIED_PROVENANCE = "blocked_unverified_provenance"
+    BLOCKED_MISSING_SOURCE = "blocked_missing_source"
+    BLOCKED_STALE_SOURCE = "blocked_stale_source"
+    BLOCKED_MISSING_RUBRIC = "blocked_missing_rubric"
+    BLOCKED_MISSING_EVIDENCE = "blocked_missing_evidence"
+    BLOCKED_SYNTHETIC_FIXTURE = "blocked_synthetic_fixture"
+
+
+@dataclass(frozen=True)
+class FeedbackEligibilityAccessContext:
+    """Internal adapter data; constructing this object does not authenticate a caller."""
+
+    authenticated: bool
+    role: str | None
+    principal_id: str | None
+    assessment_id: str | None
+    assessment_exists: bool
+    assessment_owner_id: str | None
+
+
+@dataclass(frozen=True)
+class FeedbackInputEligibilityResult:
+    """Internal policy result; it is not an API response or publication authorization."""
+
+    status: FeedbackEligibilityStatus
+    eligible: bool
+    synthetic_only: bool
+    real_publication_allowed: bool
+    message: str
+
+
+def _blocked_feedback_input(
+    status: FeedbackEligibilityStatus,
+    message: str,
+) -> FeedbackInputEligibilityResult:
+    return FeedbackInputEligibilityResult(
+        status=status,
+        eligible=False,
+        synthetic_only=False,
+        real_publication_allowed=False,
+        message=message,
+    )
+
+
+def _validate_feedback_access_context(
+    context: FeedbackEligibilityAccessContext | None,
+    assessment_id: str,
+) -> FeedbackEligibilityStatus | None:
+    """Check adapter facts; trusted server code must establish these facts independently."""
+
+    if not isinstance(context, FeedbackEligibilityAccessContext):
+        return FeedbackEligibilityStatus.BLOCKED_AUTHENTICATION
+    if (
+        context.authenticated is not True
+        or not isinstance(context.principal_id, str)
+        or not context.principal_id
+        or context.principal_id != context.principal_id.strip()
+    ):
+        return FeedbackEligibilityStatus.BLOCKED_AUTHENTICATION
+    if context.role != "TEACHER":
+        return FeedbackEligibilityStatus.BLOCKED_AUTHORIZATION
+    if (
+        context.assessment_exists is not True
+        or not isinstance(context.assessment_id, str)
+        or context.assessment_id != assessment_id
+        or not isinstance(context.assessment_owner_id, str)
+        or not context.assessment_owner_id
+    ):
+        return FeedbackEligibilityStatus.BLOCKED_ASSESSMENT_OWNERSHIP
+    if context.assessment_owner_id != context.principal_id:
+        return FeedbackEligibilityStatus.BLOCKED_ASSESSMENT_OWNERSHIP
+    return None
+
+
+def _validate_feedback_eligibility_source(
+    request: FeedbackRequest,
+    expected_source: ExpectedFeedbackSource | None,
+) -> FeedbackEligibilityStatus | None:
+    if not isinstance(expected_source, ExpectedFeedbackSource):
+        return FeedbackEligibilityStatus.BLOCKED_MISSING_SOURCE
+    try:
+        source_snapshot = ExpectedFeedbackSource.model_validate(
+            expected_source.model_dump(mode="python")
+        )
+        validate_feedback_request_source_binding(request, source_snapshot)
+    except (ValidationError, TypeError, ValueError):
+        return FeedbackEligibilityStatus.BLOCKED_STALE_SOURCE
+    return None
+
+
+def evaluate_feedback_input_eligibility(
+    request: FeedbackRequest,
+    *,
+    access_context: FeedbackEligibilityAccessContext | None = None,
+    expected_source: ExpectedFeedbackSource | None = None,
+    expected_approved_rubric: ApprovedRubricResponse | None = None,
+    controlled_synthetic_fixture: FeedbackRequest | None = None,
+) -> FeedbackInputEligibilityResult:
+    """Fail closed unless a valid candidate matches an independently controlled synthetic fixture.
+
+    The access context must be constructed by trusted server-side authentication and
+    ownership code. It may be simulated in isolated tests, but neither this object nor
+    request provenance proves authentication, authorization, source authenticity, or
+    that real student data is safe to process. Real/server-verified input is always
+    blocked by this isolated policy; no outcome authorizes publication.
+    """
+
+    try:
+        request_snapshot = _validated_feedback_request_snapshot(request)
+    except ValueError:
+        return _blocked_feedback_input(
+            FeedbackEligibilityStatus.BLOCKED_INVALID_INPUT,
+            "The feedback input is invalid.",
+        )
+
+    access_error = _validate_feedback_access_context(
+        access_context,
+        request_snapshot.assessment_id,
+    )
+    if access_error is FeedbackEligibilityStatus.BLOCKED_AUTHENTICATION:
+        return _blocked_feedback_input(
+            access_error,
+            "A verified teacher context is required.",
+        )
+    if access_error is FeedbackEligibilityStatus.BLOCKED_AUTHORIZATION:
+        return _blocked_feedback_input(
+            access_error,
+            "A teacher role is required.",
+        )
+    if access_error is FeedbackEligibilityStatus.BLOCKED_ASSESSMENT_OWNERSHIP:
+        return _blocked_feedback_input(
+            access_error,
+            "Verified ownership of the selected assessment is required.",
+        )
+
+    if request_snapshot.provenance is not InputProvenance.SYNTHETIC:
+        return _blocked_feedback_input(
+            FeedbackEligibilityStatus.BLOCKED_UNVERIFIED_PROVENANCE,
+            "Real student feedback is blocked until trusted source verification is available.",
+        )
+    if not request_snapshot.is_grounded_feedback_eligible:
+        return _blocked_feedback_input(
+            FeedbackEligibilityStatus.BLOCKED_MISSING_EVIDENCE,
+            "Approved answer evidence is unavailable.",
+        )
+
+    source_error = _validate_feedback_eligibility_source(
+        request_snapshot,
+        expected_source,
+    )
+    if source_error is FeedbackEligibilityStatus.BLOCKED_MISSING_SOURCE:
+        return _blocked_feedback_input(
+            source_error,
+            "Independently established expected source data is required.",
+        )
+    if source_error is not None:
+        return _blocked_feedback_input(
+            source_error,
+            "The feedback input does not match the expected source.",
+        )
+
+    if not isinstance(expected_approved_rubric, ApprovedRubricResponse):
+        return _blocked_feedback_input(
+            FeedbackEligibilityStatus.BLOCKED_MISSING_RUBRIC,
+            "The exact approved rubric snapshot is unavailable.",
+        )
+    try:
+        validate_feedback_request_rubric_snapshot(
+            request_snapshot,
+            expected_approved_rubric,
+        )
+    except (ValidationError, TypeError, ValueError):
+        return _blocked_feedback_input(
+            FeedbackEligibilityStatus.BLOCKED_STALE_SOURCE,
+            "The feedback input does not match the expected approved rubric snapshot.",
+        )
+
+    if (
+        not isinstance(controlled_synthetic_fixture, FeedbackRequest)
+        or controlled_synthetic_fixture is request
+    ):
+        return _blocked_feedback_input(
+            FeedbackEligibilityStatus.BLOCKED_SYNTHETIC_FIXTURE,
+            "A controlled synthetic fixture is required.",
+        )
+    try:
+        fixture_snapshot = _validated_feedback_request_snapshot(controlled_synthetic_fixture)
+    except ValueError:
+        return _blocked_feedback_input(
+            FeedbackEligibilityStatus.BLOCKED_SYNTHETIC_FIXTURE,
+            "The controlled synthetic fixture is invalid.",
+        )
+    if (
+        fixture_snapshot.provenance is not InputProvenance.SYNTHETIC
+        or not fixture_snapshot.is_grounded_feedback_eligible
+    ):
+        return _blocked_feedback_input(
+            FeedbackEligibilityStatus.BLOCKED_SYNTHETIC_FIXTURE,
+            "The controlled synthetic fixture is not eligible synthetic input.",
+        )
+
+    fixture_source_error = _validate_feedback_eligibility_source(
+        fixture_snapshot,
+        expected_source,
+    )
+    if fixture_source_error is not None:
+        return _blocked_feedback_input(
+            FeedbackEligibilityStatus.BLOCKED_SYNTHETIC_FIXTURE,
+            "The controlled synthetic fixture does not match the expected source.",
+        )
+    try:
+        validate_feedback_request_rubric_snapshot(
+            fixture_snapshot,
+            expected_approved_rubric,
+        )
+        fixture_fingerprint = compute_feedback_input_fingerprint(fixture_snapshot)
+        if not feedback_input_matches_fingerprint(request_snapshot, fixture_fingerprint):
+            return _blocked_feedback_input(
+                FeedbackEligibilityStatus.BLOCKED_SYNTHETIC_FIXTURE,
+                "The supplied input does not match the controlled synthetic fixture.",
+            )
+    except (ValidationError, TypeError, ValueError):
+        return _blocked_feedback_input(
+            FeedbackEligibilityStatus.BLOCKED_SYNTHETIC_FIXTURE,
+            "The controlled synthetic fixture could not be verified.",
+        )
+
+    return FeedbackInputEligibilityResult(
+        status=FeedbackEligibilityStatus.ELIGIBLE_SYNTHETIC,
+        eligible=True,
+        synthetic_only=True,
+        real_publication_allowed=False,
+        message="Controlled synthetic feedback input is eligible for isolated testing.",
+    )
 
 
 class FeedbackDraft(BaseModel):
