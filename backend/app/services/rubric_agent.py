@@ -8,7 +8,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
 from app.schemas.module2 import DraftQuestion, RubricDraftRequest, RubricDraftResponse, RubricQualityWarning
-from app.services.rubric_draft import RubricCandidate, generate_rubric_candidate, read_rubric_source
+from app.services.rubric_draft import UNREADABLE_SCAN, RubricCandidate, generate_rubric_candidate, read_rubric_source
 from app.services.rubric_validation import (
     OPTIONAL_QUESTIONS,
     InsufficientRubricSource,
@@ -81,13 +81,22 @@ def readable_ocr(text: str) -> bool:
 
 
 def check_ocr_quality(state: RubricState) -> dict:
-    ocr_text = re.sub(r"^\[Page [0-9]+\][ \t]*$", "", state["transcript"], flags=re.M)
+    ocr_text = re.sub(r"^\[Page [0-9]+\][ \t]*$|\[illegible\]", "", state["transcript"], flags=re.M | re.I)
     if readable_ocr(ocr_text):
         return {}
     supplied_text = state["payload"].text.strip()
     if readable_ocr(supplied_text):
         return {"transcript": supplied_text, "ocr_model": "pdf-text-fallback"}
-    raise InsufficientRubricSource("OCR could not read enough of the source. Upload a clearer scan or paste the marking scheme text.")
+    raise InsufficientRubricSource(UNREADABLE_SCAN)
+
+
+async def preview_rubric_scan(payload: RubricDraftRequest) -> str:
+    if not payload.pages:
+        raise InsufficientRubricSource("Upload a scan or image to read the marking scheme.")
+    state: RubricState = {"payload": payload, "completed": []}
+    state.update(await read_images(state))
+    state.update(check_ocr_quality(state))
+    return state["transcript"]
 
 
 def validate_source(state: RubricState) -> dict:
