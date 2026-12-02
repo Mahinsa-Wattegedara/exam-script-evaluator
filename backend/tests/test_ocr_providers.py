@@ -410,3 +410,37 @@ class OcrProviderArchitectureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res.model_used, "gemini-3.5-flash")
         self.assertEqual(captured_bodies[0]["generationConfig"].get("thinkingConfig"), {"thinkingLevel": "minimal"})
         self.assertEqual(res.parsed_json["lines"][0]["text"], "Fallback OK")
+
+        # Gemini 4 / 3.6+ models clamp "minimal" -> "low" to avoid HTTP 400
+        g4_bodies: list[dict] = []
+
+        def g4_handler(request: httpx.Request) -> httpx.Response:
+            g4_bodies.append(json.loads(request.content))
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": json.dumps(
+                                            {
+                                                "blankDetected": False,
+                                                "lines": [{"lineNumber": 1, "text": "G4 OK", "confidence": 0.99}],
+                                            }
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(g4_handler)) as client:
+            res_g4 = await GeminiVisionAdapter(api_key="gem-test", model="gemini-4-hydrogen").extract_json(
+                client, "Transcribe", images, thinking_level="minimal"
+            )
+        self.assertEqual(res_g4.model_used, "gemini-4-hydrogen")
+        self.assertEqual(g4_bodies[0]["generationConfig"].get("thinkingConfig"), {"thinkingLevel": "low"})

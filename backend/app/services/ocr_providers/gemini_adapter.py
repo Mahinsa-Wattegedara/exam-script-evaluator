@@ -10,7 +10,7 @@ from app.services.ocr_providers.base import (
     resolve_env_var,
 )
 
-DEFAULT_GEMINI_MODEL = "gemini-3-flash-preview"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
 
 
 class GeminiVisionAdapter:
@@ -39,9 +39,10 @@ class GeminiVisionAdapter:
         candidate_models = [self.default_model] + [
             m
             for m in (
-                "gemini-3-flash-preview",
                 "gemini-3.5-flash",
-                "gemini-3.1-flash-lite-preview",
+                "gemini-3-flash-preview",
+                "gemini-3.6-flash",
+                "gemini-4-hydrogen",
                 "gemini-flash-latest",
             )
             if m != self.default_model
@@ -55,8 +56,13 @@ class GeminiVisionAdapter:
             gen_config: dict[str, Any] = {"temperature": 0.0, "topK": 1, "seed": 42}
             if cand.startswith("gemini-"):
                 gen_config["responseMimeType"] = "application/json"
-            if thinking_level and cand.startswith("gemini-3"):
-                gen_config["thinkingConfig"] = {"thinkingLevel": thinking_level}
+            if thinking_level and cand.startswith(("gemini-3", "gemini-4")):
+                effective_level = thinking_level
+                if effective_level.lower() == "minimal" and cand.startswith(
+                    ("gemini-3.6", "gemini-3.7", "gemini-3.8", "gemini-4")
+                ):
+                    effective_level = "low" if effective_level.islower() else "LOW"
+                gen_config["thinkingConfig"] = {"thinkingLevel": effective_level}
 
             resp = await client.post(
                 url,
