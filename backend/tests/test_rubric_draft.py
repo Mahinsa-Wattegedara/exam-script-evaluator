@@ -135,6 +135,34 @@ class RubricValidationTests(unittest.TestCase):
 
 
 class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
+    async def test_scan_preview_never_drafts_even_when_ocr_returns_plausible_text(self):
+        source = "Q1. Wave Properties and Calculations [15 marks]\nAn invented answer."
+        payload = {
+            "pages": [{"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIQ=="}],
+            "previewOnly": True,
+        }
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            with (
+                patch("app.main.review_configured", return_value=False),
+                patch("app.services.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
+                patch("app.services.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
+                patch("app.services.rubric_draft._call_gemini_vision_json") as ocr,
+                patch("app.services.rubric_agent.generate_rubric_candidate") as generator,
+            ):
+                ocr.side_effect = [
+                    ("ocr-test", {"text": source, "unreadable": True}),
+                    ("ocr-test", {"text": source, "unreadable": False}),
+                ]
+                path = "/api/v1/module2/rubric/draft-from-script"
+                headers = _teacher_headers()
+                unreadable = await client.post(path, json=payload, headers=headers)
+                self.assertEqual(unreadable.status_code, 422)
+                self.assertIn("Upload a clearer scan", unreadable.json()["detail"])
+                preview = await client.post(path, json=payload, headers=headers)
+                self.assertEqual(preview.status_code, 200, preview.text)
+                self.assertEqual(preview.json(), {"transcript": f"[Page 1]\n{source}"})
+                generator.assert_not_called()
+
     async def test_evidence_retry_names_criterion_and_includes_previous_draft(self):
         valid = draft()
         question = valid["questions"][0]

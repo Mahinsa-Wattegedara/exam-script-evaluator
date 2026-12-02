@@ -83,7 +83,7 @@ function RubricContent() {
   const [importErrorMessage, ...importIssues] = importError.trim().split(/\r?\n/).filter(Boolean);
   const [readingScheme, setReadingScheme] = useState(false);
   const [schemeFiles, setSchemeFiles] = useState<File[]>([]);
-  const [generationStage, setGenerationStage] = useState<"preparing" | "drafting" | null>(null);
+  const [generationStage, setGenerationStage] = useState<"preparing" | "reading" | "drafting" | null>(null);
   const [pendingImport, setPendingImport] = useState<{ items: ImportedQuestion[]; reviewId?: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<"source" | "scheme" | null>(null);
   const [keepSourceText, setKeepSourceText] = useState(false);
@@ -470,18 +470,19 @@ function RubricContent() {
           pages.push({ pageNumber, mimeType: "image/jpeg", base64Data: canvas.toDataURL("image/jpeg", 0.85).split(",")[1] });
         }
       }
-      setGenerationStage("drafting");
+      setGenerationStage(needsOcr ? "reading" : "drafting");
       const response = await fetch("/api/rubric/draft-from-script", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pages, text: schemeText, assessmentId: assessment.id }),
+        body: JSON.stringify({ pages, text: schemeText, assessmentId: assessment.id, previewOnly: needsOcr }),
       });
       const result = await response.json();
       if (typeof result.transcript === "string" && result.transcript.trim() && (needsOcr || !schemeText.trim())) {
         setSchemeText(result.transcript);
         setHasEditableTranscript(true);
       }
-      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not generate a rubric draft.");
+      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : needsOcr ? "Could not read the scan." : "Could not generate a rubric draft.");
+      if (needsOcr) return;
       const warnings: { questionNumber: string; message: string }[] = result.warnings || [];
       const items: ImportedQuestion[] = result.questions.map((question: {
         number: string; prompt: string; maxMarks: number; modelAnswerText: string; criteria: RubricCriterion[]; subquestions: RubricSubquestion[];
@@ -806,7 +807,7 @@ function RubricContent() {
               <label htmlFor="rubric-source-text" className="text-sm font-medium text-secondary">{importBlocked ? "Source text" : "Paste or review source text"}</label>
               <textarea id="rubric-source-text" value={schemeText} onChange={(e) => { setSchemeText(e.target.value); setHasEditableTranscript(true); if (!importIssues.length) setImportError(""); }} rows={6} aria-describedby="rubric-source-help" placeholder="Paste questions, marking points, model answers, and marks here." className={fieldClass} readOnly={importBlocked} disabled={readingScheme || generatingRubric} />
               <p id="rubric-source-help" className="mt-2 text-xs leading-5 text-secondary">
-                {importBlocked ? "Use the source to check each question’s wording and evidence." : needsOcr ? "When you generate a rubric, the text read from the scan appears here. You can also type or paste your own transcript." : "Edit this text to correct questions or marks before generating a draft."}
+                {importBlocked ? "Use the source to check each question’s wording and evidence." : needsOcr ? "Read the scan to preview its text here, or paste your own transcript." : sourceRequiresOcr ? "Compare this text with the scan and correct any mistakes before generating the rubric." : "Edit this text to correct questions or marks before generating a draft."}
               </p>
             </div>
           </div>
@@ -825,13 +826,26 @@ function RubricContent() {
                 </>}
               </Alert>
             </div>}
-            {generationStage && <p className="mb-3 flex items-center gap-2 text-sm text-primary-text" role="status">
-              <span aria-hidden="true" className="size-4 shrink-0 motion-safe:animate-spin rounded-full border-2 border-border border-t-primary-text" />
-              {generationStage === "preparing" ? "Preparing the source…" : needsOcr ? "The agent is reading the pages and checking the draft. Scans can take a few minutes." : "The agent is drafting questions and checking marks against the source."}
-            </p>}
+            <div role="status" aria-atomic="true">
+              {generationStage && (
+                <div className="mb-4 flex flex-col items-center gap-3 rounded-xl border border-primary/20 bg-primary-tint px-4 py-6 text-center">
+                  <span aria-hidden="true" className="size-10 rounded-full border-4 border-primary/20 border-t-primary motion-safe:animate-spin" />
+                  <div>
+                    <p className="text-sm font-semibold text-primary-text">
+                      {generationStage === "preparing" ? "Preparing the marking scheme…" : generationStage === "reading" ? "Reading the scan…" : "Generating your rubric…"}
+                    </p>
+                    {generationStage !== "preparing" && (
+                      <p className="mt-1 text-xs text-secondary">
+                        {generationStage === "reading" ? "You’ll be able to check the extracted text before generating a rubric." : "The agent checks the marking scheme and drafts the scoring criteria."}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <details className="text-xs text-muted"><summary className="cursor-pointer">Have a formatted scheme?</summary><p className="mt-2">Use Q1 | Question | 5 and C1 | Marking point | 5 on separate lines.</p><Button size="sm" className="mt-2" onClick={handleImportScheme} disabled={readingScheme || generatingRubric || !schemeText.trim()}>Import formatted text</Button></details>
-              <Button variant="primary" onClick={() => { void handleGenerateRubric(); }} disabled={readingScheme || generatingRubric || (schemeFiles.length === 0 && !schemeText.trim())}>{generatingRubric ? "Creating draft…" : "Generate questions & rubric"}</Button>
+              <Button variant="primary" onClick={() => { void handleGenerateRubric(); }} disabled={readingScheme || generatingRubric || (schemeFiles.length === 0 && !schemeText.trim())}>{generatingRubric ? "Working…" : needsOcr ? "Read text from scan" : "Generate questions & rubric"}</Button>
             </div>
           </div>}
         </Card>

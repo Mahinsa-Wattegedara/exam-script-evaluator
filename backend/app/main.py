@@ -30,8 +30,8 @@ from app.schemas.module1 import (
     StructuredOcrRequest,
     StructuredOcrResponse,
 )
-from app.schemas.module2 import RubricDraftRequest, RubricDraftResponse
-from app.services.rubric_agent import create_rubric_draft
+from app.schemas.module2 import RubricDraftRequest, RubricDraftResponse, RubricSourcePreview
+from app.services.rubric_agent import create_rubric_draft, preview_rubric_scan
 from app.services.rubric_review import RubricReviewCheck, RubricReviewStatus, review_configured, review_progress, start_review
 from app.services.rubric_validation import RubricImportError
 from app.services.agent_demo import simulate_agent_evaluation
@@ -74,8 +74,8 @@ app.include_router(approved_rubrics_router)
 app.include_router(script_storage_router)
 
 
-@app.post("/api/v1/module2/rubric/draft-from-script", response_model=RubricDraftResponse)
-async def draft_rubric_from_script(payload: RubricDraftRequest, owner: Teacher) -> RubricDraftResponse | JSONResponse:
+@app.post("/api/v1/module2/rubric/draft-from-script", response_model=RubricDraftResponse | RubricSourcePreview)
+async def draft_rubric_from_script(payload: RubricDraftRequest, owner: Teacher) -> RubricDraftResponse | RubricSourcePreview | JSONResponse:
     if not payload.pages and not payload.text.strip():
         raise HTTPException(status_code=422, detail="Upload PDF pages or provide document text.")
     use_review = review_configured()
@@ -84,6 +84,8 @@ async def draft_rubric_from_script(payload: RubricDraftRequest, owner: Teacher) 
     if payload.assessmentId:
         await verify_assessment_ownership_if_exists(payload.assessmentId, owner.username)
     try:
+        if payload.previewOnly:
+            return RubricSourcePreview(transcript=await preview_rubric_scan(payload))
         draft = await create_rubric_draft(payload)
         if use_review and payload.assessmentId:
             draft.reviewId = await start_review(owner.username, payload.assessmentId, [q.number.lower() for q in draft.questions])
