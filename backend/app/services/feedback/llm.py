@@ -14,8 +14,10 @@ from app.schemas.feedback import (
 )
 from app.services.feedback.base import FeedbackGenerator
 from app.services.feedback.llm_client import (
+    MAX_GENERATED_TEXT_BYTES,
     FeedbackLLMClient,
     FeedbackLLMResponseError,
+    _generated_text_size,
     _reject_json_constant,
 )
 from app.services.feedback.prompts import (
@@ -56,9 +58,12 @@ def _reference_ids(value: object) -> list[str]:
 
 def parse_structured_feedback(raw_text: str) -> tuple[str, list[str], list[str]]:
     """Read only the exact, UTF-8-compatible model response fields."""
+    if type(raw_text) is not str:
+        raise FeedbackLLMResponseError(_INVALID_FEEDBACK)
     try:
+        _generated_text_size(raw_text, MAX_GENERATED_TEXT_BYTES)
         payload = json.loads(
-            _valid_text(raw_text),
+            raw_text,
             object_pairs_hook=_unique_object,
             parse_constant=_reject_json_constant,
         )
