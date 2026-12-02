@@ -19,6 +19,10 @@ class ApprovedRubricApiTests(unittest.IsolatedAsyncioTestCase):
         self.env.start()
         self.config = patch("app.services.approved_rubrics._resolve_env_var", side_effect=lambda key: "https://database.example" if key == "SUPABASE_URL" else "test-service-key")
         self.config.start()
+        async def _active_user(user):
+            return True, user, 200, None
+        self.active_auth = patch("app.services.supabase_auth.verify_active_session_user", side_effect=_active_user)
+        self.active_auth.start()
         self.calls = []
         self.fail = None
         self.owner = True
@@ -41,6 +45,7 @@ class ApprovedRubricApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.client.aclose()
         app.dependency_overrides.clear()
+        self.active_auth.stop()
         self.config.stop()
         self.env.stop()
 
@@ -141,6 +146,25 @@ class ApprovedRubricApiTests(unittest.IsolatedAsyncioTestCase):
         missing_migration = await self.client.post(path, json={}, headers=self.headers)
         self.assertEqual(missing_migration.status_code, 503)
         self.assertIn("003_module2_demo_scheme_reset.sql", missing_migration.json()["detail"])
+
+    async def test_deactivated_or_role_changed_teacher_jwt_is_rejected(self):
+        self.active_auth.stop()
+        try:
+            for row in (
+                [{"user_id": "u1", "username": "teacher-one", "display_name": "Teacher", "role": "TEACHER", "is_active": False}],
+                [{"user_id": "u1", "username": "teacher-one", "display_name": "Teacher", "role": "STUDENT", "is_active": True}],
+            ):
+                real_async_client = httpx.AsyncClient
+                transport = httpx.MockTransport(lambda req, r=row: httpx.Response(200, json=r))
+                with (
+                    patch.dict(os.environ, {"SUPABASE_URL": "https://database.example", "SUPABASE_SERVICE_ROLE_KEY": "test-service-key"}),
+                    patch("app.services.supabase_auth.httpx.AsyncClient", side_effect=lambda *a, **kw: real_async_client(transport=transport)),
+                ):
+                    res = await self.client.get(self.path + "/latest", headers=self.headers)
+                    self.assertEqual(res.status_code, 401)
+                    self.assertEqual(self.calls, [])
+        finally:
+            self.active_auth.start()
 
 
 if __name__ == "__main__":

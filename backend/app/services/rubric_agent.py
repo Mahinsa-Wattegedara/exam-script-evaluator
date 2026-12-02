@@ -8,10 +8,12 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
 from app.schemas.module2 import DraftQuestion, RubricDraftRequest, RubricDraftResponse, RubricQualityWarning
-from app.services.rubric_draft import RubricCandidate, generate_rubric_candidate, read_rubric_source
+from app.services.rubric_draft import UNREADABLE_SCAN, RubricCandidate, generate_rubric_candidate, read_rubric_source
 from app.services.rubric_validation import (
     OPTIONAL_QUESTIONS,
     InsufficientRubricSource,
+    RubricEvidenceMismatch,
+    RubricImportError,
     check_rubric_questions,
     check_rubric_source,
     check_source_consistency,
@@ -79,13 +81,22 @@ def readable_ocr(text: str) -> bool:
 
 
 def check_ocr_quality(state: RubricState) -> dict:
-    ocr_text = re.sub(r"^\[Page [0-9]+\][ \t]*$", "", state["transcript"], flags=re.M)
+    ocr_text = re.sub(r"^\[Page [0-9]+\][ \t]*$|\[illegible\]", "", state["transcript"], flags=re.M | re.I)
     if readable_ocr(ocr_text):
         return {}
     supplied_text = state["payload"].text.strip()
     if readable_ocr(supplied_text):
         return {"transcript": supplied_text, "ocr_model": "pdf-text-fallback"}
-    raise InsufficientRubricSource("OCR could not read enough of the source. Upload a clearer scan or paste the marking scheme text.")
+    raise InsufficientRubricSource(UNREADABLE_SCAN)
+
+
+async def preview_rubric_scan(payload: RubricDraftRequest) -> str:
+    if not payload.pages:
+        raise InsufficientRubricSource("Upload a scan or image to read the marking scheme.")
+    state: RubricState = {"payload": payload, "completed": []}
+    state.update(await read_images(state))
+    state.update(check_ocr_quality(state))
+    return state["transcript"]
 
 
 def validate_source(state: RubricState) -> dict:
@@ -105,6 +116,8 @@ async def draft_rubric(state: DraftState) -> dict:
 
 def validation_failure(state: DraftState, exc: ValueError) -> dict:
     if state["attempts"] >= state["max_attempts"]:
+        if isinstance(exc, RubricEvidenceMismatch):
+            raise exc
         context = " after a correction attempt" if state["attempts"] > 1 else ""
         raise ValueError(f"The rubric model could not produce a complete marking guide{context}: {exc}") from exc
     return {"validation_error": str(exc)}
@@ -181,6 +194,7 @@ def send_chunks(state: RubricState) -> list[Send]:
         Send("draft_chunk", {
             "index": index, "transcript": text, "expected_questions": numbers, "attempts": 0,
             "max_attempts": max_attempts, "fallback_model": fallback_model,
+            "ocr_transcript": state["transcript"] if state["payload"].pages else None,
         })
         for index, (text, numbers) in enumerate(plan_chunks(state["transcript"]))
     ]
@@ -188,10 +202,18 @@ def send_chunks(state: RubricState) -> list[Send]:
 
 class ChunkState(DraftState):
     index: int
+    ocr_transcript: str | None
 
 
 async def draft_chunk(state: ChunkState) -> dict:
-    result = await draft_workflow.ainvoke(state)
+    try:
+        result = await draft_workflow.ainvoke(state)
+    except RubricEvidenceMismatch as exc:
+        raise RubricImportError(
+            f"Question {exc.question_number.removeprefix('Q')}: the draft could not match a scoring criterion "
+            "to the model answer. Check that the model answer is complete, then try again.",
+            state["ocr_transcript"],
+        ) from exc
     return {"completed": [{
         "index": state["index"], "questions": result["questions"], "warnings": result["warnings"],
         "model": result["candidate"].model,

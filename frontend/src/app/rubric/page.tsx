@@ -77,11 +77,13 @@ function RubricContent() {
   const [ocrMessage, setOcrMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [showImport, setShowImport] = useState(() => rubrics.length === 0);
   const [schemeText, setSchemeText] = useState("");
+  const [sourceRequiresOcr, setSourceRequiresOcr] = useState(false);
+  const [hasEditableTranscript, setHasEditableTranscript] = useState(false);
   const [importError, setImportError] = useState("");
   const [importErrorMessage, ...importIssues] = importError.trim().split(/\r?\n/).filter(Boolean);
   const [readingScheme, setReadingScheme] = useState(false);
   const [schemeFiles, setSchemeFiles] = useState<File[]>([]);
-  const [generationStage, setGenerationStage] = useState<"preparing" | "drafting" | null>(null);
+  const [generationStage, setGenerationStage] = useState<"preparing" | "reading" | "drafting" | null>(null);
   const [pendingImport, setPendingImport] = useState<{ items: ImportedQuestion[]; reviewId?: string } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<"source" | "scheme" | null>(null);
   const [keepSourceText, setKeepSourceText] = useState(false);
@@ -367,8 +369,7 @@ function RubricContent() {
     /\.(jpe?g|png|webp)$/i.test(file.name);
   const isTxtFile = (file: File) => file.type === "text/plain" || file.name.toLowerCase().endsWith(".txt");
   const hasImagePages = schemeFiles.length > 0 && schemeFiles.every(isImageFile);
-  const scanPdf = schemeFiles.length === 1 && isPdfFile(schemeFiles[0]) && schemeText.trim().length < 200;
-  const needsOcr = hasImagePages || scanPdf;
+  const needsOcr = sourceRequiresOcr && (!hasEditableTranscript || !schemeText.trim());
 
   function fileToImagePayload(file: File, pageNumber: number): Promise<{ pageNumber: number; mimeType: string; base64Data: string }> {
     return new Promise((resolve, reject) => {
@@ -396,12 +397,14 @@ function RubricContent() {
     const files = Array.from(fileList);
     setSchemeFiles(files);
     setSchemeText("");
+    setSourceRequiresOcr(false);
+    setHasEditableTranscript(false);
     setReadingScheme(true);
     setImportError("");
     try {
       if (files.every(isImageFile)) {
         if (files.length > 10) throw new Error("Upload at most 10 image pages at a time.");
-        // Images are sent directly to Vision OCR when generating the rubric draft.
+        setSourceRequiresOcr(true);
         return;
       }
       if (files.length > 1) {
@@ -422,7 +425,10 @@ function RubricContent() {
           const content = await page.getTextContent();
           pages.push(content.items.map((item) => "str" in item ? `${item.str}${item.hasEOL ? "\n" : " "}` : "").join(""));
         }
-        setSchemeText(pages.join("\n"));
+        const extractedText = pages.join("\n");
+        setSchemeText(extractedText);
+        // Check each page so a text page cannot hide a scanned page in the same PDF.
+        setSourceRequiresOcr(pages.some((text) => !/[^\s\p{C}\uFFFD]/u.test(text)));
       } else if (isTxtFile(file)) {
         setSchemeText(await file.text());
       } else {
@@ -444,9 +450,9 @@ function RubricContent() {
     setValidationMsg(null);
     try {
       let pages: { pageNumber: number; mimeType: string; base64Data: string }[] = [];
-      if (hasImagePages) {
+      if (needsOcr && hasImagePages) {
         pages = await Promise.all(schemeFiles.map((file, idx) => fileToImagePayload(file, idx + 1)));
-      } else if (scanPdf) {
+      } else if (needsOcr) {
         const pdfFile = schemeFiles[0];
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
@@ -464,17 +470,19 @@ function RubricContent() {
           pages.push({ pageNumber, mimeType: "image/jpeg", base64Data: canvas.toDataURL("image/jpeg", 0.85).split(",")[1] });
         }
       }
-      setGenerationStage("drafting");
+      setGenerationStage(needsOcr ? "reading" : "drafting");
       const response = await fetch("/api/rubric/draft-from-script", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pages, text: schemeText, assessmentId: assessment.id }),
+        body: JSON.stringify({ pages, text: schemeText, assessmentId: assessment.id, previewOnly: needsOcr }),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not generate a rubric draft.");
-      if (result.transcript && (needsOcr || !schemeText.trim())) {
+      if (typeof result.transcript === "string" && result.transcript.trim() && (needsOcr || !schemeText.trim())) {
         setSchemeText(result.transcript);
+        setHasEditableTranscript(true);
       }
+      if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : needsOcr ? "Could not read the scan." : "Could not generate a rubric draft.");
+      if (needsOcr) return;
       const warnings: { questionNumber: string; message: string }[] = result.warnings || [];
       const items: ImportedQuestion[] = result.questions.map((question: {
         number: string; prompt: string; maxMarks: number; modelAnswerText: string; criteria: RubricCriterion[]; subquestions: RubricSubquestion[];
@@ -531,6 +539,8 @@ function RubricContent() {
         setValidationMsg(null);
       }
       setSchemeFiles([]);
+      setSourceRequiresOcr(false);
+      setHasEditableTranscript(false);
       if (resetScheme || !keepSourceText) setSchemeText("");
       setPendingImport(null);
       setDeleteTarget(null);
@@ -677,7 +687,7 @@ function RubricContent() {
     }
   }
 
-  const fieldClass = "mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-100";
+  const fieldClass = "mt-1.5 w-full rounded-lg border border-border bg-white px-3 py-2.5 text-sm text-ink placeholder:text-muted focus:border-border focus:outline-none focus:ring-2 focus:ring-primary-text/20";
   const approvalHint = !hasValidPrompt ? "Enter the question text to continue." : !allCriteriaFilled ? "Describe each marking point before approving." : !isSumValid ? `Allocate ${qMaxMarks} marks in total. Currently allocated: ${criteriaSum}.` : !hasValidSubquestionTotals ? "Check each subquestion: its marking points must add up to its full marks and include the original answer." : !hasCompleteScoring ? "Add alternative answers and explain every allowed score before approving." : "All checks passed. This question is ready to approve.";
   const approvedByQuestion = new Map<string, RubricVersion>();
   for (const rubric of rubrics) {
@@ -705,7 +715,7 @@ function RubricContent() {
       </>}>
         <p>This will replace the current {assessment.questions.length} questions, their draft marking points and model answer references with {pendingImport?.items.length || 0} imported questions. Existing draft edits will be removed.</p>
         <p className="mt-3 font-medium">Review the new questions:</p>
-        <ul className="mt-2 max-h-60 space-y-2 overflow-y-auto">{pendingImport?.items.map((item) => <li key={item.question.id} className="rounded-lg bg-slate-50 p-3"><span className="font-semibold">{item.question.number} · {item.question.maxMarks} marks</span><p className="mt-1">{item.question.prompt}</p><p className="mt-1 text-xs text-slate-500">{item.criteria.length} marking points</p></li>)}</ul>
+        <ul className="mt-2 max-h-60 space-y-2 overflow-y-auto">{pendingImport?.items.map((item) => <li key={item.question.id} className="rounded-lg bg-bg p-3"><span className="font-semibold">{item.question.number} · {item.question.maxMarks} marks</span><p className="mt-1">{item.question.prompt}</p><p className="mt-1 text-xs text-muted">{item.criteria.length} marking points</p></li>)}</ul>
       </Modal>
       <Modal open={deleteTarget !== null} title={deleteTarget === "scheme" ? "Reset marking scheme?" : "Delete uploaded source?"} onClose={() => { if (!removingItem) setDeleteTarget(null); }} footer={<>
         <Button onClick={() => setDeleteTarget(null)}>{deleteTarget === "scheme" && schemeResetBlock ? "Close" : "Cancel"}</Button>
@@ -735,8 +745,8 @@ function RubricContent() {
       </Modal>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Marking scheme</h1>
-          <p className="mt-1 text-sm text-slate-600">Draft from a teacher’s marking scheme, then approve each question for grading.</p>
+          <h1 className="text-2xl font-bold tracking-tight text-ink">Marking scheme</h1>
+          <p className="mt-1 text-sm text-secondary">Draft from a teacher’s marking scheme, then approve each question for grading.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {canViewSource && assessment.questions.length > 0 && <Button aria-expanded={showImport} aria-controls="rubric-source" disabled={sourceBusy} onClick={() => setShowImport(open => !open)}>
@@ -746,47 +756,47 @@ function RubricContent() {
         </div>
       </div>
 
-      <ol className="grid overflow-hidden rounded-xl border border-slate-200 bg-white sm:grid-cols-3" aria-label="Marking scheme workflow">
+      <ol className="grid overflow-hidden rounded-xl border border-border bg-white sm:grid-cols-3" aria-label="Marking scheme workflow">
         {[
           { title: "Import & draft", detail: "The agent reads the source and checks the draft." },
           { title: "Review questions", detail: "Check flagged wording, evidence, and marks." },
           { title: "Approve versions", detail: approvalsComplete ? "All questions approved." : approvedCount ? `${approvedCount} of ${totalQuestions} questions approved.` : "Approve each question when ready." },
         ].map(({ title, detail }, index) => (
-          <li key={title} aria-current={index === currentStep ? "step" : undefined} className={`flex gap-3 p-4 [&+li]:border-t [&+li]:border-slate-200 sm:[&+li]:border-l sm:[&+li]:border-t-0 ${index === currentStep ? "bg-indigo-50" : ""}`}>
-            <span aria-hidden="true" className={`flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${index < currentStep ? "bg-emerald-100 text-emerald-800" : index === currentStep ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700"}`}>
+          <li key={title} aria-current={index === currentStep ? "step" : undefined} className={`flex gap-3 p-4 [&+li]:border-t [&+li]:border-border sm:[&+li]:border-l sm:[&+li]:border-t-0 ${index === currentStep ? "bg-primary-tint" : ""}`}>
+            <span aria-hidden="true" className={`flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${index < currentStep ? "bg-emerald-100 text-emerald-800" : index === currentStep ? "bg-primary text-deep" : "bg-primary-tint text-secondary"}`}>
               {index < currentStep ? "✓" : index + 1}
             </span>
-            <div><p className="text-sm font-semibold text-slate-900">{title}{index < currentStep && <span className="sr-only"> completed</span>}</p><p className="mt-1 text-xs leading-5 text-slate-600">{detail}</p></div>
+            <div><p className="text-sm font-semibold text-ink">{title}{index < currentStep && <span className="sr-only"> completed</span>}</p><p className="mt-1 text-xs leading-5 text-secondary">{detail}</p></div>
           </li>
         ))}
       </ol>
 
-      <details className="rounded-xl border border-slate-200 bg-white px-5 py-4">
-        <summary className="cursor-pointer text-sm font-medium text-slate-700">Assessment details · {assessment.title || "Untitled assessment"}</summary>
+      <details className="rounded-xl border border-border bg-white px-5 py-4">
+        <summary className="cursor-pointer text-sm font-medium text-secondary">Assessment details · {assessment.title || "Untitled assessment"}</summary>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <label className="text-xs font-medium text-slate-600">Assessment title<input value={assessment.title} onChange={(e) => actions.updateAssessment(e.target.value, assessment.course)} className={fieldClass} /></label>
-          <label className="text-xs font-medium text-slate-600">Course<input value={assessment.course} onChange={(e) => actions.updateAssessment(assessment.title, e.target.value)} className={fieldClass} /></label>
+          <label className="text-xs font-medium text-secondary">Assessment title<input value={assessment.title} onChange={(e) => actions.updateAssessment(e.target.value, assessment.course)} className={fieldClass} /></label>
+          <label className="text-xs font-medium text-secondary">Course<input value={assessment.course} onChange={(e) => actions.updateAssessment(assessment.title, e.target.value)} className={fieldClass} /></label>
         </div>
       </details>
 
       {canViewSource && (showImport || assessment.questions.length === 0) && (
         <Card className="overflow-hidden">
-          <div id="rubric-source" className="border-b border-slate-100 px-5 py-4"><h2 className="text-base font-semibold text-slate-900">Marking scheme source</h2><p className="mt-1 text-sm text-slate-600">Use a marking guide, answer key, or model answer script with mark allocations.</p></div>
+          <div id="rubric-source" className="border-b border-border px-5 py-4"><h2 className="text-base font-semibold text-ink">Marking scheme source</h2><p className="mt-1 text-sm text-secondary">Use a marking guide, answer key, or model answer script with mark allocations.</p></div>
           <div className="grid gap-5 p-5 md:grid-cols-[1fr_1.2fr]">
-            <div className="flex min-w-0 flex-col justify-center rounded-xl border-2 border-dashed border-indigo-200 bg-indigo-50/40 p-6 text-center">
-              <span className="mx-auto mb-3 flex size-11 items-center justify-center rounded-xl bg-white text-xl text-indigo-600" aria-hidden="true">↑</span>
-              <p className="break-words text-sm font-semibold text-slate-900">
+            <div className="flex min-w-0 flex-col justify-center rounded-xl border-2 border-dashed border-border bg-primary-tint/40 p-6 text-center">
+              <span className="mx-auto mb-3 flex size-11 items-center justify-center rounded-xl bg-white text-xl text-primary-text" aria-hidden="true">↑</span>
+              <p className="break-words text-sm font-semibold text-ink">
                 {schemeFiles.length === 0
                   ? "Choose a source file"
                   : schemeFiles.length === 1
                     ? schemeFiles[0].name
                     : `${schemeFiles.length} image pages selected`}
               </p>
-              <p className="mt-2 text-xs text-slate-600" role="status">
+              <p className="mt-2 text-xs text-secondary" role="status">
                 {importBlocked ? "Source used to generate this draft." : readingScheme ? "Reading source file…" : needsOcr ? "The agent will read these pages with OCR." : schemeFiles.length ? "The agent will use the text preview." : "One PDF or TXT file, or up to 10 JPG, PNG, or WebP images. PDF limit 10 pages."}
               </p>
               {(!importBlocked || schemeFiles.length > 0) && <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                {!importBlocked && <label className={`rounded-lg border border-indigo-200 bg-white px-4 py-2 text-sm font-semibold text-indigo-700 focus-within:ring-2 focus-within:ring-indigo-500 ${sourceBusy ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-indigo-50"}`}>
+                {!importBlocked && <label className={`rounded-lg border border-border bg-white px-4 py-2 text-sm font-semibold text-primary-text focus-within:ring-2 focus-within:ring-primary-text/20 ${sourceBusy ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-primary-tint"}`}>
                   {schemeFiles.length > 0 ? "Choose different files" : "Browse files"}
                   <input type="file" multiple accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp,.pdf,.txt,application/pdf,text/plain" disabled={readingScheme || generatingRubric} className="sr-only" onChange={(e) => { void handleSchemeFiles(e.target.files); e.target.value = ""; }} />
                 </label>}
@@ -794,14 +804,14 @@ function RubricContent() {
               </div>}
             </div>
             <div className="min-w-0">
-              <label htmlFor="rubric-source-text" className="text-sm font-medium text-slate-700">{importBlocked ? "Source text" : "Paste or review source text"}</label>
-              <textarea id="rubric-source-text" value={schemeText} onChange={(e) => { setSchemeText(e.target.value); setImportError(""); }} rows={6} aria-describedby="rubric-source-help" placeholder="Paste questions, marking points, model answers, and marks here." className={fieldClass} readOnly={importBlocked} disabled={readingScheme || generatingRubric} />
-              <p id="rubric-source-help" className="mt-2 text-xs leading-5 text-slate-600">
-                {importBlocked ? "Use the source to check each question’s wording and evidence." : needsOcr ? "OCR text appears here after generation. To draft from text alone, delete the source and keep the preview." : "Text from a PDF or TXT file appears here. You can correct it before generating a draft."}
+              <label htmlFor="rubric-source-text" className="text-sm font-medium text-secondary">{importBlocked ? "Source text" : "Paste or review source text"}</label>
+              <textarea id="rubric-source-text" value={schemeText} onChange={(e) => { setSchemeText(e.target.value); setHasEditableTranscript(true); if (!importIssues.length) setImportError(""); }} rows={6} aria-describedby="rubric-source-help" placeholder="Paste questions, marking points, model answers, and marks here." className={fieldClass} readOnly={importBlocked} disabled={readingScheme || generatingRubric} />
+              <p id="rubric-source-help" className="mt-2 text-xs leading-5 text-secondary">
+                {importBlocked ? "Use the source to check each question’s wording and evidence." : needsOcr ? "Read the scan to preview its text here, or paste your own transcript." : sourceRequiresOcr ? "Compare this text with the scan and correct any mistakes before generating the rubric." : "Edit this text to correct questions or marks before generating a draft."}
               </p>
             </div>
           </div>
-          {!importBlocked && <div className="border-t border-slate-100 px-5 py-4">
+          {!importBlocked && <div className="border-t border-border px-5 py-4">
             {importErrorMessage && <div className="mb-4">
               <Alert
                 tone="red"
@@ -812,19 +822,30 @@ function RubricContent() {
                   <ul className="my-3 list-disc space-y-1.5 pl-5 leading-5">
                     {importIssues.map((issue, index) => <li key={`${index}-${issue}`}>{issue}</li>)}
                   </ul>
-                  <p>{needsOcr
-                    ? "Upload a corrected file, then try again."
-                    : "Edit the source text above or upload a corrected file, then try again."}</p>
+                  <p>Edit the source text above or upload a corrected file, then try again.</p>
                 </>}
               </Alert>
             </div>}
-            {generationStage && <p className="mb-3 flex items-center gap-2 text-sm text-indigo-800" role="status">
-              <span aria-hidden="true" className="size-4 shrink-0 motion-safe:animate-spin rounded-full border-2 border-indigo-200 border-t-indigo-700" />
-              {generationStage === "preparing" ? "Preparing the source…" : needsOcr ? "The agent is reading the pages and checking the draft. Scans can take a few minutes." : "The agent is drafting questions and checking marks against the source."}
-            </p>}
+            <div role="status" aria-atomic="true">
+              {generationStage && (
+                <div className="mb-4 flex flex-col items-center gap-3 rounded-xl border border-primary/20 bg-primary-tint px-4 py-6 text-center">
+                  <span aria-hidden="true" className="size-10 rounded-full border-4 border-primary/20 border-t-primary motion-safe:animate-spin" />
+                  <div>
+                    <p className="text-sm font-semibold text-primary-text">
+                      {generationStage === "preparing" ? "Preparing the marking scheme…" : generationStage === "reading" ? "Reading the scan…" : "Generating your rubric…"}
+                    </p>
+                    {generationStage !== "preparing" && (
+                      <p className="mt-1 text-xs text-secondary">
+                        {generationStage === "reading" ? "You’ll be able to check the extracted text before generating a rubric." : "The agent checks the marking scheme and drafts the scoring criteria."}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <details className="text-xs text-slate-500"><summary className="cursor-pointer">Have a formatted scheme?</summary><p className="mt-2">Use Q1 | Question | 5 and C1 | Marking point | 5 on separate lines.</p><Button size="sm" className="mt-2" onClick={handleImportScheme} disabled={readingScheme || generatingRubric || !schemeText.trim()}>Import formatted text</Button></details>
-              <Button variant="primary" onClick={() => { void handleGenerateRubric(); }} disabled={readingScheme || generatingRubric || (schemeFiles.length === 0 && !schemeText.trim())}>{generatingRubric ? "Creating draft…" : "Generate questions & rubric"}</Button>
+              <details className="text-xs text-muted"><summary className="cursor-pointer">Have a formatted scheme?</summary><p className="mt-2">Use Q1 | Question | 5 and C1 | Marking point | 5 on separate lines.</p><Button size="sm" className="mt-2" onClick={handleImportScheme} disabled={readingScheme || generatingRubric || !schemeText.trim()}>Import formatted text</Button></details>
+              <Button variant="primary" onClick={() => { void handleGenerateRubric(); }} disabled={readingScheme || generatingRubric || (schemeFiles.length === 0 && !schemeText.trim())}>{generatingRubric ? "Working…" : needsOcr ? "Read text from scan" : "Generate questions & rubric"}</Button>
             </div>
           </div>}
         </Card>
@@ -837,15 +858,15 @@ function RubricContent() {
       </Alert>}
 
       {assessment.questions.length === 0 ? (
-        <div className="py-6 text-center text-sm text-slate-500">Prefer to write your own scheme? <button onClick={handleAddQuestion} className="font-semibold text-indigo-700 underline underline-offset-4">Add a question manually</button></div>
+        <div className="py-6 text-center text-sm text-muted">Prefer to write your own scheme? <button onClick={handleAddQuestion} className="font-semibold text-primary-text underline underline-offset-4">Add a question manually</button></div>
       ) : (
         <div className="grid items-start gap-5 lg:grid-cols-[240px_minmax(0,1fr)]">
           <Card className="lg:sticky lg:top-24">
-            <div className="border-b border-slate-100 px-4 py-4">
-              <h2 className="text-sm font-semibold text-slate-900">Questions</h2>
+            <div className="border-b border-border px-4 py-4">
+              <h2 className="text-sm font-semibold text-ink">Questions</h2>
               {hasRubric && totalQuestions > 0 && <div className="mt-2">
-                <p id="rubric-approval-progress" className="text-xs font-medium text-slate-700">{approvedCount} of {totalQuestions} approved</p>
-                <progress aria-labelledby="rubric-approval-progress" className="mt-1.5 block h-1.5 w-full overflow-hidden rounded-full bg-slate-100 [&::-moz-progress-bar]:bg-emerald-600 [&::-webkit-progress-bar]:bg-slate-100 [&::-webkit-progress-value]:bg-emerald-600" value={approvedCount} max={totalQuestions} />
+                <p id="rubric-approval-progress" className="text-xs font-medium text-secondary">{approvedCount} of {totalQuestions} approved</p>
+                <progress aria-labelledby="rubric-approval-progress" className="mt-1.5 block h-1.5 w-full overflow-hidden rounded-full bg-primary-tint [&::-moz-progress-bar]:bg-emerald-600 [&::-webkit-progress-bar]:bg-primary-tint [&::-webkit-progress-value]:bg-emerald-600" value={approvedCount} max={totalQuestions} />
               </div>}
             </div>
             <div className="space-y-1 p-2">{assessment.questions.map((q) => {
@@ -853,11 +874,11 @@ function RubricContent() {
               const approved = Boolean(savedVersion && !pendingQuestions.has(q.id));
               const flagged = !approved && Boolean(q.rubricWarnings?.length);
               const localApproval = rubrics.find(rubric => rubric.questionId === q.id && rubric.approved && !rubric.rubricId);
-              return <div key={q.id} className={`rounded-lg ${q.id === selectedQId ? "bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-200" : "text-slate-700 hover:bg-slate-50"}`}>
+              return <div key={q.id} className={`rounded-lg ${q.id === selectedQId ? "bg-primary-tint text-primary-text ring-1 ring-inset ring-primary-text/20" : "text-secondary hover:bg-bg"}`}>
                 <button type="button" aria-pressed={q.id === selectedQId} onClick={() => selectQuestion(q.id)} className="block w-full rounded-lg px-3 pb-2 pt-3 text-left">
                   <span className="flex items-center justify-between text-sm font-semibold"><span>{q.number}</span><span className="text-xs">{q.maxMarks} marks</span></span>
                   <span className="mt-1 block truncate text-xs opacity-75">{isPlaceholderPrompt(q.prompt) ? "Add question text" : q.prompt}</span>
-                  <span className={`mt-2 block text-xs font-medium ${approved ? "text-emerald-700" : flagged ? "text-amber-800" : "text-slate-600"}`}>
+                  <span className={`mt-2 block text-xs font-medium ${approved ? "text-emerald-700" : flagged ? "text-amber-800" : "text-secondary"}`}>
                     {approved ? `Approved · v${savedVersion}` : flagged ? "Review flagged" : localApproval ? `Local approval · v${localApproval.version}` : "Awaiting review"}
                   </span>
                 </button>
@@ -866,35 +887,42 @@ function RubricContent() {
                 </div>
               </div>;
             })}</div>
-            <div className="border-t border-slate-100 p-3"><Button className="w-full" onClick={handleAddQuestion}>+ Add question</Button></div>
+            <div className="border-t border-border p-3"><Button className="w-full" onClick={handleAddQuestion}>+ Add question</Button></div>
           </Card>
           {currentQ && <div className="min-w-0 space-y-5">
             <Card className="p-5">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><h2 id="rubric-question-heading" tabIndex={-1} className="scroll-mt-28 text-lg font-semibold text-slate-900">{currentQ.number} · Question details</h2><Badge tone={activeRubric?.rubricId ? "green" : "amber"}>{activeRubric ? `${activeRubric.rubricId ? "Approved" : "Local approval"} · v${activeRubric.version}` : "Draft"}</Badge></div>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2"><h2 id="rubric-question-heading" tabIndex={-1} className="scroll-mt-28 text-lg font-semibold text-ink">{currentQ.number} · Question details</h2><Badge tone={activeRubric?.rubricId ? "green" : "amber"}>{activeRubric ? `${activeRubric.rubricId ? "Approved" : "Local approval"} · v${activeRubric.version}` : "Draft"}</Badge></div>
               {pendingQuestions.has(currentQ.id) && Boolean(currentQ.rubricWarnings?.length) && <div className="mb-4">
                 <Alert title="Agent flagged this question" tone="amber">
                   <ul className="list-disc space-y-1 pl-5">{currentQ.rubricWarnings?.map(warning => <li key={warning}>{warning}</li>)}</ul>
                 </Alert>
               </div>}
               <div className="grid gap-4 sm:grid-cols-[1fr_120px]">
-                <label className="text-xs font-medium text-slate-600">Question text<textarea rows={3} value={isPlaceholderPrompt(currentQ.prompt) ? "" : currentQ.prompt} onChange={(e) => actions.updateQuestion(currentQ.id, e.target.value, currentQ.maxMarks)} placeholder="Enter the full question, including subquestions…" className={fieldClass} /></label>
-                <label className="text-xs font-medium text-slate-600">Total marks<input type="number" step="0.5" min="0.5" value={currentQ.maxMarks} onChange={(e) => { const val = parseFloat(e.target.value); if (val >= 0.5) actions.updateQuestion(currentQ.id, currentQ.prompt, val); }} className={fieldClass} /></label>
+                <label className="text-xs font-medium text-secondary">Question text<textarea rows={3} value={isPlaceholderPrompt(currentQ.prompt) ? "" : currentQ.prompt} onChange={(e) => actions.updateQuestion(currentQ.id, e.target.value, currentQ.maxMarks)} placeholder="Enter the full question, including subquestions…" className={fieldClass} /></label>
+                <label className="text-xs font-medium text-secondary">Total marks<input type="number" step="0.5" min="0.5" value={currentQ.maxMarks} onChange={(e) => { const val = parseFloat(e.target.value); if (val >= 0.5) actions.updateQuestion(currentQ.id, currentQ.prompt, val); }} className={fieldClass} /></label>
+              </div>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-bg px-4 py-3">
+                <dl className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+                  <div className="flex items-baseline gap-2"><dt className="text-secondary">Question total</dt><dd className="font-semibold tabular-nums text-ink">{qMaxMarks}</dd></div>
+                  <div className="flex items-baseline gap-2"><dt className="text-secondary">Sum of criterion marks</dt><dd className="font-semibold tabular-nums text-ink">{criteriaSum}</dd></div>
+                </dl>
+                <span role="status"><Badge tone={isSumValid ? "green" : "amber"}>{isSumValid ? "Marks match" : "Totals differ"}</Badge></span>
               </div>
             </Card>
             {/* Supplemental Model Answer Section — Directly at top so uploaded images appear immediately in viewport */}
-            <details className="rounded-xl border border-slate-200 bg-white p-5">
-              <summary className="cursor-pointer text-sm font-semibold text-indigo-700">Model answer & reference pages (optional)</summary>
+            <details className="rounded-xl border border-border bg-white p-5">
+              <summary className="cursor-pointer text-sm font-semibold text-primary-text">Model answer & reference pages (optional)</summary>
               <div className="mt-4 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
                 <div>
-                  <h3 className="font-heading text-base font-semibold text-[color:var(--x-ink,#111827)]">
+                  <h3 className="font-heading text-base font-semibold text-ink">
                     Expected answer
                   </h3>
-                  <p className="text-xs text-[color:var(--x-secondary,#4b5563)]">
+                  <p className="text-xs text-secondary">
                     Check the answer text or attach a reference page for this question.
                   </p>
                 </div>
-                <label className="cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-[color:var(--x-border,#e4e7ef)] bg-white px-3.5 py-2 text-xs font-semibold text-[color:var(--x-primary700,#3730a3)] hover:bg-slate-50 shadow-xs transition">
+                <label className="cursor-pointer whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 rounded-xl border border-border bg-white px-3.5 py-2 text-xs font-semibold text-primary-text hover:bg-bg shadow-xs transition">
                   + Upload Reference PDF or Image
                   <input
                     type="file"
@@ -910,21 +938,21 @@ function RubricContent() {
                 {/* Left Column: Reference Image View */}
                 <div className={`flex flex-col gap-3 min-w-0 ${modelImages.length > 0 ? "h-[380px]" : "min-h-[210px]"}`}>
                   <div className="flex items-center justify-between h-6 shrink-0">
-                    <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                    <span className="text-xs font-semibold text-muted uppercase tracking-wide">
                       Reference pages
                     </span>
                     {modelImages.length > 0 && (
-                      <span className="text-[11px] font-medium text-slate-500">
+                      <span className="text-[11px] font-medium text-muted">
                         {modelImages.length} {modelImages.length === 1 ? "sheet" : "sheets"}
                       </span>
                     )}
                   </div>
                   {modelImages.length === 0 ? (
-                    <div className="flex-1 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-200 bg-slate-50/50 p-4 text-center">
-                      <p className="text-xs text-slate-500">
+                    <div className="flex-1 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-border bg-bg/50 p-4 text-center">
+                      <p className="text-xs text-muted">
                         Upload a PDF, JPEG, or PNG model answer for this question.
                       </p>
-                      <label className="mt-3 cursor-pointer rounded-xl bg-white border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-xs">
+                      <label className="mt-3 cursor-pointer rounded-xl bg-white border border-border px-3.5 py-1.5 text-xs font-semibold text-secondary hover:bg-bg shadow-xs">
                         Browse files
                         <input
                           type="file"
@@ -946,8 +974,8 @@ function RubricContent() {
                               onClick={() => setSelectedImgIdx(i)}
                               className={`whitespace-nowrap shrink-0 rounded-lg px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
                                 selectedImgIdx === i
-                                  ? "bg-indigo-600 text-white"
-                                  : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                  ? "bg-primary text-deep"
+                                  : "border border-border bg-white text-secondary hover:bg-bg"
                               }`}
                             >
                               Page {i + 1}
@@ -955,22 +983,22 @@ function RubricContent() {
                           ))}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden shrink-0">
+                          <div className="inline-flex items-center rounded-lg border border-border bg-white overflow-hidden shrink-0">
                             <button
                               type="button"
                               onClick={() => setZoom((z) => Math.max(0.75, z - 0.25))}
-                              className="px-2 py-1 text-xs font-mono text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                              className="px-2 py-1 text-xs font-mono text-secondary hover:bg-bg whitespace-nowrap cursor-pointer"
                               title="Zoom out"
                             >
                               -
                             </button>
-                            <span className="px-2 text-xs font-mono text-slate-700 whitespace-nowrap select-none">
+                            <span className="px-2 text-xs font-mono text-secondary whitespace-nowrap select-none">
                               {Math.round(zoom * 100)}%
                             </span>
                             <button
                               type="button"
                               onClick={() => setZoom((z) => Math.min(2.5, z + 0.25))}
-                              className="px-2 py-1 text-xs font-mono text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+                              className="px-2 py-1 text-xs font-mono text-secondary hover:bg-bg whitespace-nowrap cursor-pointer"
                               title="Zoom in"
                             >
                               +
@@ -980,7 +1008,7 @@ function RubricContent() {
                             type="button"
                             onClick={runModelAnswerOcr}
                             disabled={isExtractingOcr}
-                            className="whitespace-nowrap shrink-0 rounded-lg bg-indigo-50 border border-indigo-200 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+                            className="whitespace-nowrap shrink-0 rounded-lg bg-primary-tint border border-border px-2.5 py-1 text-xs font-semibold text-primary-text hover:bg-primary-tint disabled:opacity-50 cursor-pointer"
                           >
                             {isExtractingOcr ? "Extracting..." : "Extract text →"}
                           </button>
@@ -995,9 +1023,9 @@ function RubricContent() {
                           </button>
                         </div>
                       </div>
-                      {isExtractingOcr && <p className="text-xs text-slate-600" role="status">Gemini is reading this page. A dense scan can take a few minutes.</p>}
+                      {isExtractingOcr && <p className="text-xs text-secondary" role="status">Gemini is reading this page. A dense scan can take a few minutes.</p>}
                       {ocrMessage && <p className={`text-xs ${ocrMessage.ok ? "text-emerald-700" : "text-rose-700"}`} role="status">{ocrMessage.text}</p>}
-                      <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-2">
+                      <div className="flex-1 min-h-0 overflow-auto rounded-xl border border-border bg-bg p-2">
                         <img
                           src={modelImages[selectedImgIdx]?.originalUrl}
                           alt="Model Answer"
@@ -1012,7 +1040,7 @@ function RubricContent() {
                 {/* Right Column: Model Answer Notes / Extracted Text */}
                 <div className={`flex flex-col gap-3 min-w-0 ${modelImages.length > 0 ? "h-[380px]" : "min-h-[210px]"}`}>
                   <div className="flex items-center justify-between h-6 shrink-0">
-                    <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+                    <span className="text-xs font-semibold text-muted uppercase tracking-wide">
                       Expected answer / key points
                     </span>
                   </div>
@@ -1020,7 +1048,7 @@ function RubricContent() {
                     value={modelAnswerText}
                     onChange={(e) => setModelAnswerText(e.target.value)}
                     placeholder="Enter key points, expected steps, or click 'Extract text' from your uploaded sheet..."
-                    className="flex-1 min-h-0 w-full resize-none rounded-xl border border-[color:var(--x-border,#e4e7ef)] bg-white p-3.5 text-sm font-mono text-[color:var(--x-ink,#111827)] focus:border-indigo-600 focus:outline-none"
+                    className="flex-1 min-h-0 w-full resize-none rounded-xl border border-border bg-white p-3.5 text-sm font-mono text-ink focus:border-border focus:outline-none"
                   />
                 </div>
               </div>
@@ -1031,11 +1059,8 @@ function RubricContent() {
 
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div><h3 className="text-base font-semibold text-slate-900">Answer & mark breakdown</h3><p className="mt-1 text-xs text-slate-500">Review the original answer, marks, and alternatives for each subtopic.</p></div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge tone={isSumValid ? "green" : "amber"}>{criteriaSum} / {qMaxMarks} marks</Badge>
-                <Button type="button" size="sm" onClick={addSubtopic}>Add subtopic</Button>
-              </div>
+              <div><h3 className="text-base font-semibold text-ink">Answer & mark breakdown</h3><p className="mt-1 text-xs text-muted">Compare each scoring criterion and its marks with the quoted evidence.</p></div>
+              <Button type="button" size="sm" onClick={addSubtopic}>Add subtopic</Button>
             </div>
             {!subquestions.length && <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">Add a subtopic to set its source answer and mark allocation before approval.</p>}
             {(subquestions.length ? subquestions : [{id:"main",label:currentQ.number,prompt:currentQ.prompt,originalAnswer:modelAnswerText,maxMarks:qMaxMarks}]).map(part => <RubricSubquestionEditor
@@ -1049,11 +1074,11 @@ function RubricContent() {
               onRemoveSubtopic={subquestions.length ? () => requestItemRemoval({ kind: "subtopic", id: part.id, label: part.label }) : undefined}
               onAdd={()=>setCriteria([...criteria,{id:`C${Math.max(0,...criteria.map(c=>Number(c.id.replace(/\D/g,''))||0))+1}`,subquestionId:subquestions.length?part.id:undefined,sourceExcerpt:"",description:"",maxMarks:1,allowedPartialCredits:[0,1],acceptedAlternatives:[],scoringGuide:[{marks:0,description:""},{marks:1,description:""}]}])}
             />)}
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-white p-5 shadow-sm">
               <div className="min-w-0 flex-1 basis-56">
-                <h3 className="text-sm font-semibold text-slate-900">Approve {currentQ.number}</h3>
-                <p id="rubric-approval-help" className={`mt-1 text-xs ${isReadyToApprove ? "text-emerald-700" : "text-slate-700"}`}>{approvalHint}</p>
-                <p className="mt-1 text-xs text-slate-600">Approval creates a saved version for grading. Drafts are saved in this browser.</p>
+                <h3 className="text-sm font-semibold text-ink">Approve {currentQ.number}</h3>
+                <p id="rubric-approval-help" className={`mt-1 text-xs ${isReadyToApprove ? "text-emerald-700" : "text-secondary"}`}>{approvalHint}</p>
+                <p className="mt-1 text-xs text-secondary">Approval creates a saved version for grading. Drafts are saved in this browser.</p>
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button onClick={handleLoadApproval}>{loadingApproval ? "Loading…" : "Load saved approval"}</Button>
@@ -1070,5 +1095,5 @@ function RubricContent() {
 }
 
 export default function RubricPage() {
-  return <Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Loading marking scheme…</div>}><RubricContent /></Suspense>;
+  return <Suspense fallback={<div className="p-8 text-center text-sm text-muted">Loading marking scheme…</div>}><RubricContent /></Suspense>;
 }

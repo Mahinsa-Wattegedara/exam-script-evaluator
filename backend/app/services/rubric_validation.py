@@ -60,6 +60,22 @@ class InsufficientRubricSource(ValueError):
     """The document has missing or inconsistent information needed for a draft."""
 
 
+class RubricImportError(ValueError):
+    def __init__(self, message: str, transcript: str | None = None):
+        super().__init__(message)
+        self.transcript = transcript
+
+
+class RubricEvidenceMismatch(ValueError):
+    def __init__(self, question_number: str, criterion_id: str, reason: str):
+        super().__init__(
+            f"{question_number}/{criterion_id} {reason}. For that criterion, copy a short, exact quote "
+            "that supports the scoring criterion from its linked subquestion's original answer in the source. "
+            "Do not paraphrase the quote. If the original answer was paraphrased, restore its exact source wording"
+        )
+        self.question_number = question_number
+
+
 def decode_rubric_questions(content: str) -> list[DraftQuestion]:
     try:
         raw_questions = json.loads(content)["questions"]
@@ -98,8 +114,9 @@ def check_rubric_questions(questions: list[DraftQuestion]) -> None:
         for c in question.criteria:
             if c.subquestionId not in parts:
                 raise ValueError(f"Unknown subquestion reference in {question.number}/{c.id}.")
-            if " ".join(c.sourceExcerpt.split()) not in " ".join(parts[c.subquestionId].originalAnswer.split()):
-                raise ValueError(f"sourceExcerpt must be copied verbatim from its originalAnswer in {question.number}/{c.id}.")
+            excerpt = " ".join(c.sourceExcerpt.split())
+            if not excerpt or excerpt not in " ".join(parts[c.subquestionId].originalAnswer.split()):
+                raise RubricEvidenceMismatch(question.number, c.id, "has a sourceExcerpt that does not match its originalAnswer")
             if not c.description.strip() or c.description.strip() == question.prompt.strip():
                 raise ValueError(f"State the expected answer, not the question prompt, in {question.number}/{c.id}.")
             if not c.acceptedAlternatives or any(not alt.strip() for alt in c.acceptedAlternatives):
@@ -180,8 +197,9 @@ def check_source_consistency(transcript: str) -> None:
         if heading_total != paper_total:
             issues.append(f"Listed questions total {heading_total:g} marks but the paper states {paper_total:g} marks.")
     if issues:
-        raise InsufficientRubricSource(
-            "\n".join(["Correct the marking scheme before generating a rubric.", *issues])
+        raise RubricImportError(
+            "\n".join(["Correct the marking scheme before generating a rubric.", *issues]),
+            transcript,
         )
 
 
@@ -226,7 +244,9 @@ def check_rubric_source(
         for criterion in question.criteria:
             excerpt = normalized_source_text(criterion.sourceExcerpt)
             if excerpt not in normalized_transcript:
-                raise ValueError(f"{question.number}/{criterion.id} cites an excerpt that could not be found in the source.")
+                raise RubricEvidenceMismatch(
+                    question.number, criterion.id, "cites an excerpt that could not be found in the source"
+                )
             if section is not None and excerpt not in section:
                 excerpts_outside_section = True
         prompt_words = set(re.findall(r"\w+", normalized_source_text(question.prompt)))

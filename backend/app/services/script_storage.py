@@ -89,9 +89,95 @@ class ScriptStorageRepository:
     async def _index_row(self, image_id: str) -> dict | None:
         rows = (await self._call(
             "GET", self.rest + "/module1_script_files", what="index lookup",
-            params={"image_id": f"eq.{image_id}", "select": "object_path,size_bytes,script_code,uploaded_at"},
+            params={
+                "image_id": f"eq.{image_id}",
+                "select": "object_path,size_bytes,assessment_id,script_code,uploaded_by_username,uploaded_at",
+            },
         )).json()
         return rows[0] if rows else None
+
+    async def _verify_assessment_ownership(self, assessment_id: str, username: str) -> None:
+        """
+        If assessment_id already exists in public.assessments, verifies that its
+        teacher_id matches the active authenticated teacher. Allows uploads when
+        no assessments row exists yet (e.g., pre-approval demo assessment IDs).
+        Fails closed (503) on unexpected PostgREST or network errors.
+        """
+        try:
+            asm_res = await self.client.request(
+                "GET",
+                self.rest + "/assessments",
+                headers=self.headers,
+                params={
+                    "assessment_id": f"eq.{assessment_id}",
+                    "select": "assessment_id,teacher_id",
+                },
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(503, "Supabase is unavailable (assessment ownership lookup). Retry shortly.") from exc
+
+        if asm_res.status_code >= 400:
+            try:
+                body = asm_res.json()
+            except ValueError:
+                body = {}
+            code = str(body.get("code") or body.get("error") or "")
+            if code in ("PGRST202", "PGRST204", "PGRST205", "42P01", "42703"):
+                raise HTTPException(503, MIGRATION_HINT)
+            raise HTTPException(503, "Could not verify assessment ownership.")
+
+        try:
+            asm_rows = asm_res.json()
+        except ValueError as exc:
+            raise HTTPException(503, "Could not verify assessment ownership.") from exc
+
+        if not isinstance(asm_rows, list) or not asm_rows:
+            return
+
+        matching_asm = [
+            row for row in asm_rows
+            if isinstance(row, dict) and (row.get("assessment_id") is None or row.get("assessment_id") == assessment_id)
+        ]
+        if not matching_asm:
+            return
+
+        owner_teacher_id = matching_asm[0].get("teacher_id")
+
+        try:
+            user_res = await self.client.request(
+                "GET",
+                self.rest + "/app_users",
+                headers=self.headers,
+                params={
+                    "username": f"eq.{username}",
+                    "is_active": "eq.true",
+                    "select": "user_id,username",
+                },
+            )
+        except httpx.HTTPError as exc:
+            raise HTTPException(503, "Supabase is unavailable (teacher ownership lookup). Retry shortly.") from exc
+
+        if user_res.status_code >= 400:
+            raise HTTPException(503, "Could not verify teacher identity.")
+
+        try:
+            user_rows = user_res.json()
+        except ValueError as exc:
+            raise HTTPException(503, "Could not verify teacher identity.") from exc
+
+        if not isinstance(user_rows, list) or not user_rows:
+            raise HTTPException(403, "An active teacher account is required.")
+
+        matching_users = [
+            row for row in user_rows
+            if isinstance(row, dict) and (row.get("username") is None or row.get("username") == username)
+        ]
+        if not matching_users:
+            raise HTTPException(403, "An active teacher account is required.")
+
+        teacher_user_id = matching_users[0].get("user_id")
+        if not owner_teacher_id or teacher_user_id != owner_teacher_id:
+            raise HTTPException(403, "You do not own this assessment.")
 
     # --------------------------------------------------------------- teacher ops
     async def upload_masked(self, script_code: str, image_id: str, username: str, payload: MaskedImageUploadRequest) -> StoredImageResponse:
@@ -99,6 +185,31 @@ class ScriptStorageRepository:
         path = self.object_path(payload.assessmentId, script_code, image_id, payload.mimeType)
 
         previous = await self._index_row(image_id)
+        if previous:
+            if previous.get("uploaded_by_username") != username:
+                raise HTTPException(403, "Only the uploading teacher can replace this script image.")
+            if previous.get("script_code") != script_code:
+                raise HTTPException(409, "Image ID already belongs to a different script.")
+            if previous.get("assessment_id") != payload.assessmentId:
+                raise HTTPException(409, "Image ID already belongs to a different assessment.")
+
+        script_rows = (await self._call(
+            "GET",
+            self.rest + "/module1_script_files",
+            what="script ownership lookup",
+            params={
+                "script_code": f"eq.{script_code}",
+                "select": "image_id,assessment_id,script_code,uploaded_by_username",
+            },
+        )).json()
+        if any(
+            row.get("script_code") == script_code and row.get("uploaded_by_username") != username
+            for row in (script_rows if isinstance(script_rows, list) else [])
+        ):
+            raise HTTPException(403, "Only the uploading teacher can add images to this script.")
+
+        await self._verify_assessment_ownership(payload.assessmentId, username)
+
         await self._call(
             "POST", f"{self.storage}/object/{BUCKET}/{quote(path)}", what="upload",
             content=raw, headers={"Content-Type": payload.mimeType, "x-upsert": "true", "cache-control": "no-store"},
@@ -129,19 +240,35 @@ class ScriptStorageRepository:
             sizeBytes=len(raw), uploadedAt=row.get("uploaded_at"),
         )
 
-    async def delete_image(self, image_id: str) -> bool:
+    async def delete_image(self, script_code: str, image_id: str, username: str) -> bool:
         row = await self._index_row(image_id)
         if not row:
             return False
+        if row.get("uploaded_by_username") != username:
+            raise HTTPException(403, "Only the uploading teacher can delete this script image.")
+        if row.get("script_code") != script_code:
+            raise HTTPException(404, "Stored script image not found for this script.")
         await self._delete_objects([row["object_path"]])
-        await self._call("DELETE", self.rest + "/module1_script_files", what="index delete",
-                         params={"image_id": f"eq.{image_id}"})
+        await self._call(
+            "DELETE",
+            self.rest + "/module1_script_files",
+            what="index delete",
+            params={
+                "image_id": f"eq.{image_id}",
+                "script_code": f"eq.{script_code}",
+                "uploaded_by_username": f"eq.{username}",
+            },
+        )
         return True
 
-    async def signed_url(self, image_id: str, expires_in: int = 300) -> SignedUrlResponse:
+    async def signed_url(self, script_code: str, image_id: str, username: str, expires_in: int = 300) -> SignedUrlResponse:
         row = await self._index_row(image_id)
         if not row:
             raise HTTPException(404, "Stored script image not found.")
+        if row.get("uploaded_by_username") != username:
+            raise HTTPException(403, "Only the uploading teacher can view this script image.")
+        if row.get("script_code") != script_code:
+            raise HTTPException(404, "Stored script image not found for this script.")
         data = (await self._call(
             "POST", f"{self.storage}/object/sign/{BUCKET}/{quote(row['object_path'])}", what="sign",
             json={"expiresIn": expires_in},

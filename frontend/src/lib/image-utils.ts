@@ -31,7 +31,7 @@ export async function createMaskedCopy(src: string, rect: Rect): Promise<string>
   canvas.height = h;
   const ctx = canvas.getContext("2d")!;
   ctx.drawImage(img, 0, 0, w, h);
-  ctx.fillStyle = "#111827";
+  ctx.fillStyle = "#072123";
   ctx.fillRect(
     (rect.x / 100) * canvas.width,
     (rect.y / 100) * canvas.height,
