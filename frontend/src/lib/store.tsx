@@ -775,7 +775,7 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
                 id: uid("flag"),
                 type: "PROMPT_INJECTION",
                 spanId: sp.id,
-                message: `OWASP ASI01 / NFR-04 Alert (Line ${sp.lineNumber}): ${inj}. Isolated inside <student_answer_transcript> delimiters — verify or route to manual marking.`,
+                message: `Line ${sp.lineNumber}: Possible attempt to influence grading (${inj}). Please review or mark manually.`,
                 resolved: false,
               });
             }
@@ -841,7 +841,7 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
             id: uid("flag"),
             type: "PROMPT_INJECTION",
             spanId,
-            message: `OWASP ASI01 / NFR-04 Alert (Line ${sp.line}): ${inj}. Isolated inside <student_answer_transcript> delimiters — verify or route to manual marking.`,
+            message: `Line ${sp.line}: Possible attempt to influence grading (${inj}). Please review or mark manually.`,
             resolved: false,
           });
         }
@@ -1347,7 +1347,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           const upMs = Date.parse(sc.uploadedAt);
           return !Number.isFinite(upMs) || upMs <= purgeMs;
         });
-        if (purgeMs > localMs || hasStaleScripts) {
+        const hasStaleData =
+          hasStaleScripts ||
+          (purgeMs > localMs &&
+            (ref.current.answers.length > 0 ||
+              ref.current.regions.length > 0 ||
+              ref.current.runs.length > 0));
+        if (purgeMs > localMs || hasStaleData) {
           await actionsRef.current?.clearExamScripts(serverPurgeAt);
         }
       } catch {
@@ -1364,7 +1370,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         checkRemotePurge();
       }
     }
-    if (ref.current.scripts.length > 0) {
+    if (
+      ref.current.scripts.length > 0 ||
+      ref.current.answers.length > 0 ||
+      ref.current.regions.length > 0 ||
+      ref.current.runs.length > 0
+    ) {
       checkRemotePurge();
     }
     window.addEventListener("storage", onStorage);

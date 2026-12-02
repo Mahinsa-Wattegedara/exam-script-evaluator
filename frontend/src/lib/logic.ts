@@ -144,7 +144,7 @@ export function extractAnswer(
             id: uid("flag"),
             type: "PROMPT_INJECTION",
             spanId: id,
-            message: `OWASP ASI01 / NFR-04 Alert (Line ${line}): ${inj}. Isolated inside <student_answer_transcript> delimiters — verify or route to manual marking.`,
+            message: `Line ${line}: Possible attempt to influence grading (${inj}). Please review or mark manually.`,
             resolved: false,
           });
         }

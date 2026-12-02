@@ -239,7 +239,7 @@ def _build_spans_and_flags(
                 flags.append(
                     ExtractedFlagSchema(
                         type="PROMPT_INJECTION",
-                        message=f"OWASP ASI01 / NFR-04 Alert (Line {line_no}): {inj_match}. Isolated inside <student_answer_transcript> delimiters — verify or route to manual marking.",
+                        message=f"Line {line_no}: Possible attempt to influence grading ({inj_match}). Please review or mark manually.",
                         spanId=span_id,
                     )
                 )
