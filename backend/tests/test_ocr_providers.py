@@ -42,6 +42,7 @@ class MockOcrStrategy:
     def __init__(self, response_json: dict) -> None:
         self.response_json = response_json
         self.received_images: list[OcrImageInput] = []
+        self.received_thinking_level: str | None = None
 
     async def extract_json(
         self,
@@ -50,8 +51,9 @@ class MockOcrStrategy:
         images: list[OcrImageInput],
         thinking_level: str | None = None,
     ) -> OcrExtractionResult:
-        del client, prompt, thinking_level
+        del client, prompt
         self.received_images = images
+        self.received_thinking_level = thinking_level
         return OcrExtractionResult(model_used=self.default_model, parsed_json=self.response_json)
 
 
@@ -332,3 +334,79 @@ class OcrProviderArchitectureTests(unittest.IsolatedAsyncioTestCase):
         inj_flags = [f for f in res2[0].flags if f.type == "PROMPT_INJECTION"]
         self.assertEqual(len(inj_flags), 1)
         self.assertEqual(inj_flags[0].spanId, "q2-L2")
+
+    async def test_ocr_thinking_level_and_immediate_503_failover(self):
+        b64 = _sample_jpeg_b64()
+
+        region_mock = MockOcrStrategy(
+            {
+                "blankDetected": False,
+                "lines": [{"lineNumber": 1, "text": "Encapsulation hides state", "confidence": 0.96}],
+            }
+        )
+        await extract_structured_from_regions(
+            [StructuredRegionPayload(questionId="q1", questionNumber="Q1", pageNumber=1, base64Data=b64)],
+            provider=region_mock,
+        )
+        self.assertEqual(region_mock.received_thinking_level, "minimal")
+
+        page_mock = MockOcrStrategy(
+            {
+                "questions": [
+                    {
+                        "questionNumber": "Q1",
+                        "pageNumber": 1,
+                        "bbox": {"x": 6, "y": 18, "width": 88, "height": 30},
+                        "blankDetected": False,
+                        "lines": [{"lineNumber": 1, "text": "Encapsulation hides state", "confidence": 0.96}],
+                    }
+                ]
+            }
+        )
+        await extract_structured_from_pages(
+            [ScriptPageImagePayload(pageNumber=1, base64Data=b64)],
+            provider=page_mock,
+        )
+        self.assertEqual(page_mock.received_thinking_level, "low")
+
+        called_models: list[str] = []
+        captured_bodies: list[dict] = []
+
+        def failover_handler(request: httpx.Request) -> httpx.Response:
+            model_segment = request.url.path.split("/models/")[-1].split(":")[0]
+            called_models.append(model_segment)
+            captured_bodies.append(json.loads(request.content))
+            if len(called_models) == 1:
+                return httpx.Response(503, text="Service Unavailable")
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": json.dumps(
+                                            {
+                                                "blankDetected": False,
+                                                "lines": [{"lineNumber": 1, "text": "Fallback OK", "confidence": 0.95}],
+                                            }
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+
+        images = [OcrImageInput(mime_type="image/jpeg", base64_data=b64)]
+        async with httpx.AsyncClient(transport=httpx.MockTransport(failover_handler)) as client:
+            res = await GeminiVisionAdapter(api_key="gem-test", model="gemini-3-flash-preview").extract_json(
+                client, "Transcribe", images, thinking_level="minimal"
+            )
+
+        self.assertEqual(called_models, ["gemini-3-flash-preview", "gemini-3.5-flash"])
+        self.assertEqual(res.model_used, "gemini-3.5-flash")
+        self.assertEqual(captured_bodies[0]["generationConfig"].get("thinkingConfig"), {"thinkingLevel": "minimal"})
+        self.assertEqual(res.parsed_json["lines"][0]["text"], "Fallback OK")

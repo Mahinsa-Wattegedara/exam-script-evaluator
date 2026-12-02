@@ -1,5 +1,4 @@
 """Google Gemini Vision adapter implementing VisionOcrProvider."""
-import asyncio
 from typing import Any
 
 import httpx
@@ -50,7 +49,7 @@ class GeminiVisionAdapter:
 
         resp = None
         active_model = self.default_model
-        for idx_m, cand in enumerate(candidate_models):
+        for cand in candidate_models:
             active_model = cand
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent?key={self._api_key}"
             gen_config: dict[str, Any] = {"temperature": 0.0, "topK": 1, "seed": 42}
@@ -59,16 +58,10 @@ class GeminiVisionAdapter:
             if thinking_level and cand.startswith("gemini-3"):
                 gen_config["thinkingConfig"] = {"thinkingLevel": thinking_level}
 
-            attempts = 2 if idx_m == 0 else 1
-            for attempt in range(attempts):
-                resp = await client.post(
-                    url,
-                    json={"contents": [{"parts": parts}], "generationConfig": gen_config},
-                )
-                if resp.status_code != 503:
-                    break
-                if attempt < attempts - 1:
-                    await asyncio.sleep(1.5)
+            resp = await client.post(
+                url,
+                json={"contents": [{"parts": parts}], "generationConfig": gen_config},
+            )
 
             if resp is not None and resp.status_code == 200:
                 break

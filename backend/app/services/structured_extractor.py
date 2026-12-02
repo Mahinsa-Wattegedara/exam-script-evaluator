@@ -310,7 +310,7 @@ async def _extract_single_question_ocr(
         f"Question context (for terminology disambiguation only, do NOT copy into answer unless written): {context_hint}"
     )
 
-    extraction = await provider.extract_json(client, prompt, images)
+    extraction = await provider.extract_json(client, prompt, images, thinking_level="minimal")
     blank_detected, spans, flags, raw_text = _build_spans_and_flags(question_id, extraction.parsed_json)
 
     return extraction.model_used, StructuredQuestionResultSchema(
@@ -373,7 +373,12 @@ async def extract_structured_from_pages(
         images.append(OcrImageInput(mime_type=mime, base64_data=b64, label=f"Page {idx + 1}:"))
 
     async with httpx.AsyncClient(timeout=120.0) as client:
-        extraction = await active_provider.extract_json(client, FULL_PAGE_SEGMENT_OCR_PROMPT, images)
+        extraction = await active_provider.extract_json(
+            client,
+            FULL_PAGE_SEGMENT_OCR_PROMPT,
+            images,
+            thinking_level="low",
+        )
 
     active_model = extraction.model_used
     parsed = extraction.parsed_json
