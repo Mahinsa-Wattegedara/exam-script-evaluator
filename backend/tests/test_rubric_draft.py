@@ -143,6 +143,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         }
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             with (
+                patch.dict(os.environ, {"AUTH_JWT_SECRET": "test-only-rubric-draft-secret-at-least-32-bytes"}),
                 patch("app.main.review_configured", return_value=False),
                 patch("app.services.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
                 patch("app.services.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
