@@ -1,7 +1,7 @@
 import json
 import os
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
@@ -200,7 +200,16 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
         admin_tok = sign_session_jwt(SessionUserSchema(username="admin", displayName="Admin", role="ADMIN"))
 
         patcher, _ = self._mock_auth_client(users, assessments)
-        with patcher, patch("app.main.review_configured", return_value=False):
+        store = Mock()
+        store.create_run = AsyncMock()
+        store.insert_message = AsyncMock()
+        store.complete_run = AsyncMock()
+        store.fail_run = AsyncMock()
+        with (
+            patcher,
+            patch("app.main.review_configured", return_value=False),
+            patch("app.main.AgentDemoStore", return_value=store),
+        ):
             # 1. draft-from-script: unauthenticated -> 401, student -> 403 even when review_configured() is False
             draft_body = {"text": "Q1. Define encapsulation [2 marks]", "assessmentId": "asm-owned-by-silva"}
             self.assertEqual((await self.client.post("/api/v1/module2/rubric/draft-from-script", json=draft_body)).status_code, 401)

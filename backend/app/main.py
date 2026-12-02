@@ -6,13 +6,16 @@ Aligned with SRS Section 4.3 & 4.4 (ExternalInterfaces.docx):
 - Pydantic v2 (extra="forbid")
 - LangGraph 1.2.24 / SDK 0.4.14
 """
+import asyncio
+import json
+import logging
 import os
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from app.schemas.auth import (
     AuthResponseSchema,
     ForgotPasswordRequestSchema,
@@ -24,17 +27,30 @@ from app.schemas.auth import (
     SessionVerifyRequestSchema,
     SessionVerifyResponseSchema,
 )
-from app.schemas.agent_demo import AgentDemoRequest, AgentDemoResponse
+from app.schemas.agent_demo import (
+    AgentDemoCompletedEvent,
+    AgentDemoErrorEvent,
+    AgentDemoMessageEvent,
+    AgentDemoRequest,
+    AgentDemoStartedEvent,
+    FipaAclMessage,
+)
 from app.schemas.module1 import (
     AnswerReadySchema,
     StructuredOcrRequest,
     StructuredOcrResponse,
 )
 from app.schemas.module2 import RubricDraftRequest, RubricDraftResponse, RubricSourcePreview
+from app.services.crypto_service import verify_session_jwt
+from app.services.agent_demo import (
+    AgentDemoConfigurationError,
+    build_simulation_result,
+    run_acl_exchange,
+)
+from app.services.agent_demo_store import AgentDemoStore, SupabaseStorageError
 from app.services.rubric_agent import create_rubric_draft, preview_rubric_scan
 from app.services.rubric_review import RubricReviewCheck, RubricReviewStatus, review_configured, review_progress, start_review
 from app.services.rubric_validation import RubricImportError
-from app.services.agent_demo import simulate_agent_evaluation
 from app.services.supabase_auth import (
     authenticate_with_supabase,
     complete_password_reset,
@@ -44,6 +60,7 @@ from app.services.supabase_auth import (
     register_user_in_supabase,
     request_password_reset,
     validate_session_token,
+    verify_active_session_user,
     verify_assessment_ownership_if_exists,
 )
 from app.routes.approved_rubrics import Repository, Teacher, require_teacher, router as approved_rubrics_router
@@ -56,6 +73,8 @@ if backend_env.exists():
     load_dotenv(backend_env, override=False)
 elif frontend_env.exists():
     load_dotenv(frontend_env, override=False)
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Exam Script Evaluator API",
@@ -161,11 +180,129 @@ async def validate_answer_ready_contract(payload: AnswerReadySchema) -> dict[str
 
 @app.post(
     "/api/v1/admin/agent-demo/simulations",
-    response_model=AgentDemoResponse,
-    dependencies=[Depends(require_admin)],
 )
-async def run_agent_demo(payload: AgentDemoRequest) -> AgentDemoResponse:
-    return simulate_agent_evaluation(payload)
+async def run_agent_demo(
+    payload: AgentDemoRequest,
+    authorization: str | None = Header(default=None),
+) -> StreamingResponse:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="A valid Admin session is required.")
+    jwt_user = verify_session_jwt(authorization.removeprefix("Bearer ").strip())
+    if not jwt_user:
+        raise HTTPException(status_code=401, detail="The Admin session is invalid or expired.")
+    active, user, status_code, error = await verify_active_session_user(jwt_user)
+    if not active or not user:
+        raise HTTPException(status_code=status_code, detail=error or "The Admin session is invalid or expired.")
+    if user.role != "ADMIN":
+        raise HTTPException(status_code=403, detail="Only administrators can run this demo.")
+
+    run_id = str(uuid4())
+    agents, summary = build_simulation_result(payload)
+    try:
+        store = AgentDemoStore()
+        await store.create_run(
+            run_id,
+            payload.scenario_id,
+            payload.ablation_mode,
+            user.username,
+        )
+    except SupabaseStorageError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+    async def event_stream():
+        message_queue: asyncio.Queue[AgentDemoMessageEvent] = asyncio.Queue()
+
+        async def publish_message(message: FipaAclMessage, sequence: int) -> None:
+            await message_queue.put(
+                AgentDemoMessageEvent(run_id=run_id, sequence=sequence, message=message)
+            )
+
+        exchange_task: asyncio.Task[None] | None = None
+        run_persisted_complete = False
+        try:
+            event = AgentDemoStartedEvent(
+                run_id=run_id,
+                scenario_id=payload.scenario_id,
+                ablation_mode=payload.ablation_mode,
+            )
+            yield f"event: started\ndata: {json.dumps(event.model_dump(mode='json'))}\n\n"
+
+            exchange_task = asyncio.create_task(
+                run_acl_exchange(
+                    payload,
+                    run_id,
+                    agents,
+                    store,
+                    publish_message,
+                )
+            )
+            while not exchange_task.done() or not message_queue.empty():
+                if message_queue.empty():
+                    queued_message = asyncio.create_task(message_queue.get())
+                    done, _ = await asyncio.wait(
+                        (queued_message, exchange_task),
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if queued_message not in done:
+                        queued_message.cancel()
+                        await asyncio.gather(queued_message, return_exceptions=True)
+                        break
+                    message_event = queued_message.result()
+                else:
+                    message_event = message_queue.get_nowait()
+                yield f"event: message\ndata: {json.dumps(message_event.model_dump(mode='json'))}\n\n"
+
+            await exchange_task
+            await store.complete_run(run_id, agents, summary)
+            run_persisted_complete = True
+            completed = AgentDemoCompletedEvent(
+                run_id=run_id,
+                scenario_id=payload.scenario_id,
+                ablation_mode=payload.ablation_mode,
+                agents=agents,
+                summary=summary,
+            )
+            yield f"event: completed\ndata: {json.dumps(completed.model_dump(mode='json'))}\n\n"
+        except asyncio.CancelledError:
+            if not run_persisted_complete:
+                if exchange_task and not exchange_task.done():
+                    exchange_task.cancel()
+                    await asyncio.gather(exchange_task, return_exceptions=True)
+                try:
+                    await store.fail_run(run_id, "The client disconnected before the run completed.")
+                except SupabaseStorageError:
+                    logger.exception(
+                        "Could not mark disconnected agent demo run %s as failed",
+                        run_id,
+                    )
+            raise
+        except Exception as error:
+            logger.exception("Agent demo run %s failed", run_id)
+            detail = (
+                str(error)
+                if isinstance(error, (SupabaseStorageError, AgentDemoConfigurationError))
+                else "The SPADE ACL exchange failed. Check XMPP configuration and backend logs."
+            )
+            try:
+                await store.fail_run(run_id, detail)
+            except SupabaseStorageError as store_error:
+                detail = f"{detail} Run status could not be updated in Supabase: {store_error}"
+            failed = AgentDemoErrorEvent(run_id=run_id, error=detail)
+            yield f"event: error\ndata: {json.dumps(failed.model_dump(mode='json'))}\n\n"
+        finally:
+            if exchange_task and not exchange_task.done():
+                exchange_task.cancel()
+                await asyncio.gather(exchange_task, return_exceptions=True)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
 
 
 @app.post(
@@ -286,4 +423,3 @@ async def reset_password_endpoint(payload: ResetPasswordRequestSchema) -> JSONRe
         return JSONResponse(status_code=400, content=body.model_dump())
     body = ResetPasswordResponseSchema(ok=True, message=message)
     return JSONResponse(status_code=200, content=body.model_dump())
-
