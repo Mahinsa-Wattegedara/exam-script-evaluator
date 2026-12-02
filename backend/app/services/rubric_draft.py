@@ -138,19 +138,31 @@ async def read_rubric_source(payload: RubricDraftRequest) -> tuple[str, str | No
 
 
 async def _draft_with_gemini(
-    client: httpx.AsyncClient, key: str, model: str, prompt: str
+    client: httpx.AsyncClient,
+    key: str,
+    model: str,
+    prompt: str,
+    *,
+    thinking_level: str = "MINIMAL",
 ) -> RubricCandidate:
     try:
         model, parsed = await _call_gemini_vision_json(
             client,
             key,
             model,
-            [{"text": "Return only valid JSON. Rubric output is an unapproved teacher draft.\n\n" + prompt}],
-            thinking_level="LOW",
+            [
+                {
+                    "text": (
+                        "Return only valid minified single-line JSON (no indentation). "
+                        "Rubric output is an unapproved teacher draft.\n\n" + prompt
+                    )
+                }
+            ],
+            thinking_level=thinking_level,
         )
     except json.JSONDecodeError as exc:
         return RubricCandidate(exc.doc, model, "gemini", model)
-    return RubricCandidate(json.dumps(parsed), model, "gemini", model)
+    return RubricCandidate(json.dumps(parsed, separators=(",", ":")), model, "gemini", model)
 
 
 async def _draft_with_openrouter(
@@ -195,10 +207,16 @@ async def _draft_with_openrouter(
 
 async def generate_rubric_candidate(
     transcript: str, validation_error: str | None, previous: RubricCandidate | None,
-    *, expected_questions: list[str], fallback_model: str = "",
+    *, expected_questions: list[str], fallback_model: str = "", subpart_label: str = "",
 ) -> RubricCandidate:
     prompt = RUBRIC_PROMPT + transcript
-    if expected_questions:
+    if subpart_label:
+        prompt = (
+            f"This document excerpt covers ONLY sub-part {subpart_label} of {', '.join(expected_questions) or 'this question'}. "
+            f"Set modelAnswerText to \"\", use one subquestions entry for {subpart_label}, "
+            f"and set question maxMarks to {subpart_label}'s mark allocation.\n\n" + prompt
+        )
+    elif expected_questions:
         prompt = (
             f"This document excerpt covers only {', '.join(expected_questions)}. Include exactly those items. "
             "Use their question-level marks. The paper total may include items outside this excerpt.\n\n" + prompt
@@ -225,7 +243,14 @@ async def generate_rubric_candidate(
             model = fallback_model or (previous.requested_model if previous else _resolve_gemini_model())
             if previous_content:
                 prompt += f"\n\nPREVIOUS INVALID DRAFT:\n{previous_content}"
-            return await _draft_with_gemini(client, gemini_key, model, prompt + "\n\n" + feedback)
+            retry_thinking = "LOW" if validation_error is not None else "MINIMAL"
+            return await _draft_with_gemini(
+                client,
+                gemini_key,
+                model,
+                prompt + "\n\n" + feedback,
+                thinking_level=retry_thinking,
+            )
 
         if not openrouter_key:
             raise ValueError("OPENROUTER_API_KEY or GEMINI_API_KEY is required to create rubric drafts.")
@@ -237,4 +262,10 @@ async def generate_rubric_candidate(
                 raise
             if previous_content:
                 prompt += f"\n\nPREVIOUS INVALID DRAFT:\n{previous_content}"
-            return await _draft_with_gemini(client, gemini_key, _resolve_gemini_model(), prompt + "\n\n" + feedback)
+            return await _draft_with_gemini(
+                client,
+                gemini_key,
+                _resolve_gemini_model(),
+                prompt + "\n\n" + feedback,
+                thinking_level="LOW",
+            )

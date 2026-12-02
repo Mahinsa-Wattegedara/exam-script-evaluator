@@ -420,6 +420,60 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(transcript.startswith("[Page 1]\n"))
         self.assertIn("\n\n[Page 2]\n", transcript)
 
+    async def test_multi_subpart_question_fans_out_in_parallel_and_merges(self):
+        source = (
+            "Mid-Semester Examination\nTotal: 6 marks\n"
+            "Q1. Encapsulation and abstraction (6 marks)\n"
+            "Q1(a). Define encapsulation and explain access modifiers. (3 marks)\n"
+            "Encapsulation groups an object's data and methods together while private fields restrict direct access "
+            "to internal state and preserve object invariants across the public interface.\n"
+            "Q1(b). Distinguish abstraction from encapsulation with a concrete code example. (3 marks)\n"
+            "Abstraction exposes essential public operations to callers while hiding internal implementation details, "
+            "whereas encapsulation bundles state and behavior into one protected class unit."
+        )
+
+        async def generate(transcript, *_args, **kwargs):
+            sub_lbl = kwargs.get("subpart_label", "")
+            self.assertIn(sub_lbl, {"Q1(a)", "Q1(b)"})
+            data = draft()
+            q = data["questions"][0]
+            q["maxMarks"] = 3
+            sq = q["subquestions"][0]
+            sq["maxMarks"] = 3
+            c = q["criteria"][0]
+            c["maxMarks"] = 3
+            c["allowedPartialCredits"] = [0, 3]
+            c["scoringGuide"] = [
+                {"marks": 0, "description": "Missing answer."},
+                {"marks": 3, "description": "Accurate answer matching source."},
+            ]
+            if sub_lbl == "Q1(a)":
+                self.assertIn("Q1(a)", transcript)
+                self.assertNotIn("Q1(b)", transcript)
+                sq["originalAnswer"] = "Encapsulation groups an object's data and methods together"
+                c["sourceExcerpt"] = "Encapsulation groups an object's data and methods together"
+            else:
+                self.assertIn("Q1(b)", transcript)
+                self.assertNotIn("Q1(a)", transcript)
+                sq["originalAnswer"] = "Abstraction exposes essential public operations to callers"
+                c["sourceExcerpt"] = "Abstraction exposes essential public operations to callers"
+            return RubricCandidate(json.dumps(data), "test-model", "gemini", "test-model")
+
+        with patch("app.services.rubric_agent.generate_rubric_candidate", side_effect=generate) as generator:
+            result = await create_rubric_draft(RubricDraftRequest(text=source))
+
+        self.assertEqual(generator.await_count, 2)
+        self.assertEqual(len(result.questions), 1)
+        merged = result.questions[0]
+        self.assertEqual(merged.number, "Q1")
+        self.assertEqual(merged.maxMarks, 6)
+        self.assertEqual([sq.id for sq in merged.subquestions], ["q1a", "q1b"])
+        self.assertEqual([sq.label for sq in merged.subquestions], ["Q1(a)", "Q1(b)"])
+        self.assertEqual([c.id for c in merged.criteria], ["C1", "C2"])
+        self.assertEqual([c.subquestionId for c in merged.criteria], ["q1a", "q1b"])
+        self.assertIn("Q1(a).", merged.modelAnswerText)
+        self.assertIn("Q1(b).", merged.modelAnswerText)
+
 
 if __name__ == "__main__":
     unittest.main()

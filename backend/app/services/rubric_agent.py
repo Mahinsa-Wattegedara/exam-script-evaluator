@@ -10,7 +10,9 @@ from langgraph.types import Send
 from app.schemas.module2 import DraftQuestion, RubricDraftRequest, RubricDraftResponse, RubricQualityWarning
 from app.services.rubric_draft import UNREADABLE_SCAN, RubricCandidate, generate_rubric_candidate, read_rubric_source
 from app.services.rubric_validation import (
+    HEADING_MARKS,
     OPTIONAL_QUESTIONS,
+    SUBQUESTION_HEADING,
     InsufficientRubricSource,
     RubricEvidenceMismatch,
     RubricImportError,
@@ -21,12 +23,22 @@ from app.services.rubric_validation import (
     heading_marks,
     source_question_headings,
     stated_paper_total,
+    trailing_marks,
 )
 
 
 MAX_ATTEMPTS = 2
-CHUNK_THRESHOLD = 800
-MAX_CHUNKS = 4
+CHUNK_THRESHOLD = 400
+MAX_CHUNKS = 12
+
+
+class ParentQuestionMeta(TypedDict):
+    number: str
+    prompt: str
+    max_marks: float
+    full_section: str
+    part_letter: str
+    part_label: str
 
 
 class DraftState(TypedDict):
@@ -35,6 +47,7 @@ class DraftState(TypedDict):
     attempts: int
     max_attempts: int
     fallback_model: str
+    parent_question: NotRequired[ParentQuestionMeta | None]
     candidate: NotRequired[RubricCandidate]
     questions: NotRequired[list[DraftQuestion]]
     warnings: NotRequired[list[RubricQualityWarning]]
@@ -46,6 +59,7 @@ class CompletedChunk(TypedDict):
     questions: list[DraftQuestion]
     warnings: list[RubricQualityWarning]
     model: str
+    parent_question: NotRequired[ParentQuestionMeta | None]
 
 
 class RubricState(TypedDict):
@@ -107,10 +121,18 @@ def validate_source(state: RubricState) -> dict:
 async def draft_rubric(state: DraftState) -> dict:
     attempt = state["attempts"] + 1
     fallback = state["fallback_model"] if attempt > 1 and attempt == state["max_attempts"] else ""
-    candidate = await generate_rubric_candidate(
-        state["transcript"], state.get("validation_error"), state.get("candidate"),
-        expected_questions=state["expected_questions"], fallback_model=fallback,
-    )
+    pq = state.get("parent_question")
+    if pq:
+        candidate = await generate_rubric_candidate(
+            state["transcript"], state.get("validation_error"), state.get("candidate"),
+            expected_questions=state["expected_questions"], fallback_model=fallback,
+            subpart_label=pq["part_label"],
+        )
+    else:
+        candidate = await generate_rubric_candidate(
+            state["transcript"], state.get("validation_error"), state.get("candidate"),
+            expected_questions=state["expected_questions"], fallback_model=fallback,
+        )
     return {"candidate": candidate, "attempts": attempt}
 
 
@@ -186,6 +208,64 @@ def plan_chunks(transcript: str) -> list[tuple[str, list[str]]]:
     return chunks
 
 
+def plan_execution_chunks(transcript: str) -> list[tuple[str, list[str], ParentQuestionMeta | None]]:
+    if len(transcript) < CHUNK_THRESHOLD or OPTIONAL_QUESTIONS.search(transcript):
+        return [(transcript, [], None)]
+    headings = source_question_headings(transcript)
+    if not headings:
+        return [(transcript, [], None)]
+    paper_total = stated_paper_total(transcript)
+    marks = [heading_marks(heading) for heading in headings]
+    if paper_total is not None and (None in marks or sum(mark for mark in marks if mark is not None) != paper_total):
+        return [(transcript, [], None)]
+
+    preamble = transcript[:headings[0].start()]
+    ends = [heading.start() for heading in headings[1:]] + [len(transcript)]
+    candidate_chunks: list[tuple[str, list[str], ParentQuestionMeta | None]] = []
+
+    for heading, q_max, end in zip(headings, marks, ends):
+        q_num = f"Q{heading[1]}"
+        section = transcript[heading.start():end]
+        body = transcript[heading.end():end]
+        parts = [part for part in SUBQUESTION_HEADING.finditer(body) if part[1] in (None, heading[1])]
+        allocs = [trailing_marks(part[3]) for part in parts]
+        can_split_subparts = (
+            q_max is not None
+            and not OPTIONAL_QUESTIONS.search(body)
+            and len(parts) >= 2
+            and len({part[2].lower() for part in parts}) == len(parts)
+            and all(m is not None and m > 0 for m in allocs)
+            and sum(m for m in allocs if m is not None) == q_max
+        )
+        if can_split_subparts:
+            q_title_no_marks = HEADING_MARKS.sub("", heading[2]).strip()
+            full_prompt = f"{q_num}. {heading[2].strip()}"
+            full_sec = section.strip()
+            part_ends = [part.start() for part in parts[1:]] + [len(body)]
+            for part, part_end, alloc in zip(parts, part_ends, allocs):
+                p_let = part[2].lower()
+                p_lbl = f"{q_num}({p_let})"
+                p_m = float(alloc)  # type: ignore[arg-type]
+                sub_tx = f"{q_num}. {q_title_no_marks} — {p_lbl} ({p_m:g} marks)\n{body[part.start():part_end].strip()}"
+                meta: ParentQuestionMeta = {
+                    "number": q_num,
+                    "prompt": full_prompt,
+                    "max_marks": float(q_max),
+                    "full_section": full_sec,
+                    "part_letter": p_let,
+                    "part_label": p_lbl,
+                }
+                candidate_chunks.append((sub_tx, [q_num], meta))
+        else:
+            candidate_chunks.append((preamble + section, [q_num], None))
+
+    if len(candidate_chunks) == 1 and candidate_chunks[0][2] is None:
+        return [(transcript, [], None)]
+    if len(candidate_chunks) > MAX_CHUNKS:
+        return [(t, n, None) for t, n in plan_chunks(transcript)]
+    return candidate_chunks
+
+
 def send_chunks(state: RubricState) -> list[Send]:
     raw_attempts = os.getenv("RUBRIC_MAX_ATTEMPTS", str(MAX_ATTEMPTS))
     max_attempts = int(raw_attempts) if raw_attempts in {"1", "2", "3"} else MAX_ATTEMPTS
@@ -194,9 +274,10 @@ def send_chunks(state: RubricState) -> list[Send]:
         Send("draft_chunk", {
             "index": index, "transcript": text, "expected_questions": numbers, "attempts": 0,
             "max_attempts": max_attempts, "fallback_model": fallback_model,
+            "parent_question": parent_q,
             "ocr_transcript": state["transcript"] if state["payload"].pages else None,
         })
-        for index, (text, numbers) in enumerate(plan_chunks(state["transcript"]))
+        for index, (text, numbers, parent_q) in enumerate(plan_execution_chunks(state["transcript"]))
     ]
 
 
@@ -216,17 +297,75 @@ async def draft_chunk(state: ChunkState) -> dict:
         ) from exc
     return {"completed": [{
         "index": state["index"], "questions": result["questions"], "warnings": result["warnings"],
-        "model": result["candidate"].model,
+        "model": result["candidate"].model, "parent_question": state.get("parent_question"),
     }]}
+
+
+def _merge_subpart_chunks(chunks: list[CompletedChunk]) -> DraftQuestion:
+    first_pq = chunks[0]["parent_question"]
+    assert first_pq is not None
+    merged_sqs = []
+    merged_criteria = []
+    for chunk in chunks:
+        pq = chunk["parent_question"]
+        assert pq is not None
+        dq = chunk["questions"][0]
+        id_map: dict[str, str] = {}
+        if len(dq.subquestions) == 1:
+            sq = dq.subquestions[0]
+            new_id = f"{pq['number'].lower()}{pq['part_letter']}"
+            id_map[sq.id] = new_id
+            merged_sqs.append(sq.model_copy(update={"id": new_id, "label": pq["part_label"]}))
+        else:
+            for k, sq in enumerate(dq.subquestions, 1):
+                new_id = f"{pq['number'].lower()}{pq['part_letter']}_{k}"
+                id_map[sq.id] = new_id
+                merged_sqs.append(sq.model_copy(update={"id": new_id}))
+        for criterion in dq.criteria:
+            merged_criteria.append(
+                criterion.model_copy(
+                    update={
+                        "id": f"C{len(merged_criteria) + 1}",
+                        "subquestionId": id_map.get(criterion.subquestionId, criterion.subquestionId),
+                    }
+                )
+            )
+    return DraftQuestion(
+        number=first_pq["number"],
+        prompt=first_pq["prompt"],
+        maxMarks=first_pq["max_marks"],
+        modelAnswerText=first_pq["full_section"],
+        subquestions=merged_sqs,
+        criteria=merged_criteria,
+    )
 
 
 def merge_chunks(state: RubricState) -> dict:
     chunks = sorted(state["completed"], key=lambda chunk: chunk["index"])
-    questions = [question for chunk in chunks for question in chunk["questions"]]
-    warnings = [warning for chunk in chunks for warning in chunk["warnings"]]
+    questions: list[DraftQuestion] = []
+    i = 0
+    while i < len(chunks):
+        pq = chunks[i].get("parent_question")
+        if pq is None:
+            questions.extend(chunks[i]["questions"])
+            i += 1
+        else:
+            group = [chunks[i]]
+            i += 1
+            while i < len(chunks):
+                next_pq = chunks[i].get("parent_question")
+                if next_pq is not None and next_pq["number"] == pq["number"]:
+                    group.append(chunks[i])
+                    i += 1
+                else:
+                    break
+            questions.append(_merge_subpart_chunks(group))
+    warnings: list[RubricQualityWarning] = []
     if len(chunks) > 1:
         check_rubric_questions(questions)
-        check_rubric_source(questions, state["transcript"])
+        warnings = check_rubric_source(questions, state["transcript"])
+    else:
+        warnings = [warning for chunk in chunks for warning in chunk["warnings"]]
     models = dict.fromkeys(chunk["model"] for chunk in chunks)
     return {"response": RubricDraftResponse(
         questions=questions, transcript=state["transcript"], ocrModel=state["ocr_model"],
