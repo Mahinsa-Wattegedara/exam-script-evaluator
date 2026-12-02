@@ -124,12 +124,7 @@ async def authenticate_with_supabase(
 
     actual_role = row.get("role")
     if actual_role != expected_role:
-        return (
-            False,
-            None,
-            None,
-            f"Account '{row.get('username')}' belongs to role {actual_role}, not {expected_role}.",
-        )
+        return False, None, None, "Invalid username or password."
 
     student_id: str | None = None
     pseudonymous_code: str | None = None

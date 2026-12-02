@@ -658,6 +658,37 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ok_del.status_code, 200)
             self.assertNotIn("dr.perera", users)
 
+    async def test_login_role_mismatch_returns_generic_invalid_credentials_error(self):
+        admin_row = {
+            "user_id": "uid-admin",
+            "username": "admin",
+            "email": "admin@uom.lk",
+            "display_name": "System Administrator",
+            "role": "ADMIN",
+            "is_active": True,
+            "password_hash": hash_password("Admin@123"),
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/rest/v1/app_users" and request.method == "GET":
+                return httpx.Response(200, json=[dict(admin_row)])
+            return httpx.Response(404)
+
+        real_async_client = httpx.AsyncClient
+        transport = httpx.MockTransport(handler)
+        with patch(
+            "app.services.supabase_auth.httpx.AsyncClient",
+            side_effect=lambda *args, **kwargs: real_async_client(transport=transport),
+        ):
+            ok, user, token, err = await authenticate_with_supabase("admin", "Admin@123", "TEACHER")
+            self.assertFalse(ok)
+            self.assertIsNone(user)
+            self.assertIsNone(token)
+            self.assertEqual(err, "Invalid username or password.")
+            self.assertNotIn("ADMIN", err)
+            self.assertNotIn("TEACHER", err)
+            self.assertNotIn("admin", err.lower())
+
 
 if __name__ == "__main__":
     unittest.main()
