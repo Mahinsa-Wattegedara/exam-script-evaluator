@@ -12,9 +12,9 @@ from app.schemas.agent_demo import AgentDemoRequest, FipaAclMessage
 from app.schemas.auth import SessionUserSchema
 from app.services.agent_demo import (
     AgentDemoConfigurationError,
+    _install_builder_metadata,
     _message_payload,
     _to_acl_envelope,
-    _install_builder_metadata,
     build_simulation_result,
     run_acl_exchange,
 )
@@ -197,12 +197,13 @@ class AgentDemoSimulationTests(unittest.TestCase):
 
         with (
             patch("app.main.verify_session_jwt", return_value=admin),
+            patch("app.main.verify_active_session_user", return_value=(True, admin, 200, None)),
             patch("app.main.AgentDemoStore", return_value=store),
             patch("app.main.run_acl_exchange", side_effect=fake_exchange),
         ):
             response = TestClient(app).post(
                 "/api/v1/admin/agent-demo/simulations",
-                headers={"Authorization": "Bearer test-token"},
+                headers={"Authorization": "Bearer " + "test-token"},
                 json={"scenario_id": "agreement_clean", "ablation_mode": "evidence_exchange"},
             )
 
@@ -223,10 +224,13 @@ class AgentDemoSimulationTests(unittest.TestCase):
     def test_admin_endpoint_requires_admin_role(self) -> None:
         teacher = SessionUserSchema(username="teacher", displayName="Teacher", role="TEACHER")
 
-        with patch("app.main.verify_session_jwt", return_value=teacher):
+        with (
+            patch("app.main.verify_session_jwt", return_value=teacher),
+            patch("app.main.verify_active_session_user", return_value=(True, teacher, 200, None)),
+        ):
             response = TestClient(app).post(
                 "/api/v1/admin/agent-demo/simulations",
-                headers={"Authorization": "Bearer teacher-token"},
+                headers={"Authorization": "Bearer " + "test-token"},
                 json={"scenario_id": "agreement_clean", "ablation_mode": "no_exchange"},
             )
 

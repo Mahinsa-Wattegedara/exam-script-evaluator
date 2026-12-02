@@ -1,10 +1,7 @@
 import asyncio
 import base64
 import io
-import json
 import re
-import os
-from pathlib import Path
 from collections import defaultdict
 from typing import Any
 
@@ -14,27 +11,24 @@ from PIL import Image, ImageEnhance, ImageOps
 from app.schemas.module1 import (
     ExtractedFlagSchema,
     ExtractedSpanSchema,
+    QuestionRegionBoxSchema,
     ScriptPageImagePayload,
     RectSchema,
     StructuredQuestionResultSchema,
     StructuredRegionPayload,
 )
-
-DEFAULT_GEMINI_MODEL = "gemini-3-flash-preview"
+from app.services.ocr_providers import (
+    DEFAULT_GEMINI_MODEL,
+    GeminiVisionAdapter,
+    OcrImageInput,
+    VisionOcrProvider,
+    create_ocr_provider,
+    resolve_env_var,
+)
 
 
 def _resolve_env_var(name: str, default: str = "") -> str:
-    val = os.getenv(name, "").strip()
-    if val:
-        return val
-    base_dir = Path(__file__).resolve().parents[2]
-    for env_path in (base_dir / ".env", base_dir.parent / "frontend" / ".env"):
-        if env_path.exists():
-            for line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-                stripped = line.strip()
-                if stripped.startswith(f"{name}="):
-                    return stripped.split("=", 1)[1].strip().strip('"').strip("'")
-    return default
+    return resolve_env_var(name, default)
 
 
 def _resolve_gemini_api_key() -> str:
@@ -90,6 +84,9 @@ TASK:
       "questionNumber": "Q1",
       "pageNumber": 1,
       "bbox": { "x": 6.0, "y": 18.0, "width": 88.0, "height": 28.0 },
+      "continuationRegions": [
+        { "pageNumber": 2, "bbox": { "x": 6.0, "y": 14.0, "width": 88.0, "height": 32.0 } }
+      ],
       "blankDetected": false,
       "hasDiagramOrTable": false,
       "hasUnsupportedContent": false,
@@ -106,7 +103,7 @@ TASK:
   ]
 }
 3. "bbox" MUST use percentage coordinates (0 to 100) on "pageNumber" tightly framing that question's handwritten answer (with y >= 15 below the header bar on Page 1), width > 0, height > 0, x + width <= 100, y + height <= 100.
-4. If a single question continues onto the next page, merge all its lines in order under one entry and set "pageNumber" and "bbox" to its primary block on the starting page.
+4. If a single question continues onto the next page(s), merge all its lines in order under one entry, set "pageNumber" and "bbox" to its primary block on the starting page, AND list every continuation block on subsequent page(s) inside "continuationRegions" with its "pageNumber" and percentage "bbox" (use "continuationRegions": [] when a question is on a single page).
 5. Transcribe handwritten text, mathematical notation, equations, bullet points, and terminology faithfully line by line. Never fabricate words not written by the student.
 6. If any word or symbol is smudged, crossed out, or ambiguous, mark the unclear token with `[?]` inside "text", set lower "confidence" (0.50 - 0.75), and describe it briefly in "unclearNote".
 7. If an answer region is blank or unanswered, set "blankDetected": true and "lines": [].
@@ -139,57 +136,13 @@ async def _call_gemini_vision_json(
     api_key: str,
     model: str,
     parts: list[dict[str, Any]],
+    thinking_level: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """
-    Calls pinned Gemini Vision deterministically with brief retry on HTTP 503
-    and fallback only when Google returns HTTP 429 (quota exhausted) or 503 (overload).
-    """
-    candidate_models = [model] + [
-        m for m in ("gemini-3-flash-preview", "gemini-3.5-flash", "gemini-3.1-flash-lite-preview", "gemini-flash-latest") if m != model
-    ]
-
-    resp = None
-    active_model = model
-    for idx_m, cand in enumerate(candidate_models):
-        active_model = cand
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent?key={api_key}"
-        gen_config: dict[str, Any] = {"temperature": 0.0, "topK": 1, "seed": 42}
-        if cand.startswith("gemini-"):
-            gen_config["responseMimeType"] = "application/json"
-
-        attempts = 2 if idx_m == 0 else 1
-        for attempt in range(attempts):
-            resp = await client.post(
-                url,
-                json={"contents": [{"parts": parts}], "generationConfig": gen_config},
-            )
-            if resp.status_code != 503:
-                break
-            if attempt < attempts - 1:
-                await asyncio.sleep(1.5)
-
-        if resp is not None and resp.status_code == 200:
-            break
-        if resp is None or resp.status_code not in (429, 503):
-            break
-
-    if resp is None or resp.status_code != 200:
-        code = resp.status_code if resp is not None else "NO_RESPONSE"
-        detail = resp.text[:240] if resp is not None else "No response"
-        raise RuntimeError(f"Vision OCR HTTP {code}: {detail}")
-
-    data = resp.json()
-    raw_json_text = (
-        data.get("candidates", [{}])[0]
-        .get("content", {})
-        .get("parts", [{}])[0]
-        .get("text", "")
+    """Backward-compatible wrapper delegating to GeminiVisionAdapter (used by Module 2 rubric OCR)."""
+    res = await GeminiVisionAdapter(api_key=api_key, model=model).extract_parts_json(
+        client, parts, thinking_level=thinking_level
     )
-    if not raw_json_text:
-        raise RuntimeError("Empty response returned by Vision OCR model")
-
-    cleaned = raw_json_text.strip().removeprefix("```json").removesuffix("```").strip()
-    return active_model, json.loads(cleaned)
+    return res.model_used, res.parsed_json
 
 
 _PROMPT_INJECTION_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -335,8 +288,7 @@ def _clamp_bbox(raw_bbox: Any, default_idx: int) -> RectSchema:
 
 async def _extract_single_question_ocr(
     client: httpx.AsyncClient,
-    api_key: str,
-    model: str,
+    provider: VisionOcrProvider,
     question_id: str,
     q_regions: list[StructuredRegionPayload],
 ) -> tuple[str, StructuredQuestionResultSchema]:
@@ -348,20 +300,20 @@ async def _extract_single_question_ocr(
     if q_prompt:
         context_hint += f": {q_prompt}"
 
-    image_parts: list[dict[str, Any]] = []
+    images: list[OcrImageInput] = []
     for reg in q_regions_sorted:
         mime, b64 = _enhance_image_b64_for_ocr(reg.mimeType, reg.base64Data)
-        image_parts.append({"inlineData": {"mimeType": mime, "data": b64}})
+        images.append(OcrImageInput(mime_type=mime, base64_data=b64))
 
-    parts: list[dict[str, Any]] = [
-        {"text": f"{STRUCTURED_OCR_PROMPT}\n\nQuestion context (for terminology disambiguation only, do NOT copy into answer unless written): {context_hint}"},
-        *image_parts,
-    ]
+    prompt = (
+        f"{STRUCTURED_OCR_PROMPT}\n\n"
+        f"Question context (for terminology disambiguation only, do NOT copy into answer unless written): {context_hint}"
+    )
 
-    active_model, parsed = await _call_gemini_vision_json(client, api_key, model, parts)
-    blank_detected, spans, flags, raw_text = _build_spans_and_flags(question_id, parsed)
+    extraction = await provider.extract_json(client, prompt, images)
+    blank_detected, spans, flags, raw_text = _build_spans_and_flags(question_id, extraction.parsed_json)
 
-    return active_model, StructuredQuestionResultSchema(
+    return extraction.model_used, StructuredQuestionResultSchema(
         questionId=question_id,
         questionNumber=q_num,
         pageNumber=q_regions_sorted[0].pageNumber,
@@ -374,15 +326,13 @@ async def _extract_single_question_ocr(
 
 async def extract_structured_from_regions(
     regions: list[StructuredRegionPayload],
+    provider: VisionOcrProvider | None = None,
 ) -> tuple[str, list[StructuredQuestionResultSchema]]:
     """
-    Runs pinned Gemini Vision OCR over cropped handwritten question regions,
-    grouped by questionId in page order.
+    Runs Vision OCR over cropped handwritten question regions using the injected
+    or factory-configured VisionOcrProvider strategy, grouped by questionId in page order.
     """
-    api_key = _resolve_gemini_api_key()
-    model = _resolve_gemini_model()
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is not configured in backend environment.")
+    active_provider = provider or create_ocr_provider()
 
     grouped: dict[str, list[StructuredRegionPayload]] = defaultdict(list)
     order: list[str] = []
@@ -392,14 +342,13 @@ async def extract_structured_from_regions(
         grouped[reg.questionId].append(reg)
 
     async with httpx.AsyncClient(timeout=120.0) as client:
-        # Run question extractions concurrently in parallel
         tasks = [
-            _extract_single_question_ocr(client, api_key, model, q_id, grouped[q_id])
+            _extract_single_question_ocr(client, active_provider, q_id, grouped[q_id])
             for q_id in order
         ]
         q_results = await asyncio.gather(*tasks)
 
-    used_model = model
+    used_model = active_provider.default_model
     results: list[StructuredQuestionResultSchema] = []
     for m, res in q_results:
         used_model = m
@@ -410,43 +359,40 @@ async def extract_structured_from_regions(
 
 async def extract_structured_from_pages(
     pages: list[ScriptPageImagePayload],
+    provider: VisionOcrProvider | None = None,
 ) -> tuple[str, list[StructuredQuestionResultSchema]]:
     """
     Auto-segments full handwritten script pages into detected questions with bounding boxes
-    and transcribes every line in a single batched Vision request.
+    and transcribes every line using the active VisionOcrProvider strategy.
     """
-    api_key = _resolve_gemini_api_key()
-    model = _resolve_gemini_model()
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is not configured in backend environment.")
+    active_provider = provider or create_ocr_provider()
 
-    parts: list[dict[str, Any]] = [{"text": FULL_PAGE_SEGMENT_OCR_PROMPT}]
+    images: list[OcrImageInput] = []
     for idx, page in enumerate(pages):
         mime, b64 = _enhance_image_b64_for_ocr(page.mimeType, page.base64Data)
-        parts.append({"text": f"Page {idx + 1}:"})
-        parts.append({"inlineData": {"mimeType": mime, "data": b64}})
+        images.append(OcrImageInput(mime_type=mime, base64_data=b64, label=f"Page {idx + 1}:"))
 
     async with httpx.AsyncClient(timeout=120.0) as client:
-        active_model, parsed = await _call_gemini_vision_json(client, api_key, model, parts)
+        extraction = await active_provider.extract_json(client, FULL_PAGE_SEGMENT_OCR_PROMPT, images)
+
+    active_model = extraction.model_used
+    parsed = extraction.parsed_json
 
     raw_questions = parsed.get("questions", [])
     if not isinstance(raw_questions, list) or len(raw_questions) == 0:
         raise RuntimeError("No handwritten questions were detected in the uploaded page image(s).")
 
     results: list[StructuredQuestionResultSchema] = []
-    seen_ids: set[str] = set()
+    results_by_id: dict[str, StructuredQuestionResultSchema] = {}
     num_pages = len(pages)
 
-    for idx, q_obj in enumerate(raw_questions[:10]):
+    for idx, q_obj in enumerate(raw_questions[:15]):
         if not isinstance(q_obj, dict):
             continue
         raw_num = str(q_obj.get("questionNumber") or f"Q{idx + 1}").strip()
         m = re.search(r"(\d+[a-z]?)", raw_num, flags=re.IGNORECASE)
         norm_num = f"Q{m.group(1)}" if m else f"Q{idx + 1}"
         cand_id = f"q{m.group(1).lower()}" if m else f"q{idx + 1}"
-        if cand_id in seen_ids:
-            cand_id = f"q{idx + 1}"
-        seen_ids.add(cand_id)
 
         try:
             page_no = max(1, min(num_pages, int(q_obj.get("pageNumber") or 1)))
@@ -454,18 +400,69 @@ async def extract_structured_from_pages(
             page_no = 1
 
         bbox = _clamp_bbox(q_obj.get("bbox"), idx)
+        q_regions: list[QuestionRegionBoxSchema] = [
+            QuestionRegionBoxSchema(pageNumber=page_no, bbox=bbox)
+        ]
+        raw_conts = q_obj.get("continuationRegions")
+        if isinstance(raw_conts, list):
+            for c_idx, c_obj in enumerate(raw_conts):
+                if not isinstance(c_obj, dict):
+                    continue
+                try:
+                    c_page = max(1, min(num_pages, int(c_obj.get("pageNumber") or min(num_pages, page_no + 1))))
+                except Exception:
+                    c_page = min(num_pages, page_no + 1)
+                c_bbox = _clamp_bbox(c_obj.get("bbox"), c_idx)
+                q_regions.append(QuestionRegionBoxSchema(pageNumber=c_page, bbox=c_bbox))
+
         blank_detected, spans, flags, raw_text = _build_spans_and_flags(cand_id, q_obj)
-        results.append(
-            StructuredQuestionResultSchema(
-                questionId=cand_id,
-                questionNumber=norm_num,
-                pageNumber=page_no,
-                bbox=bbox,
-                rawText=raw_text,
-                blankDetected=blank_detected,
-                spans=spans,
-                flags=flags,
-            )
+
+        if cand_id in results_by_id:
+            # Vision model emitted a separate continuation entry for the same question ID:
+            # merge its regions, renumbered spans, flags, and raw text in order.
+            existing = results_by_id[cand_id]
+            existing.regions.extend(q_regions)
+            span_id_map: dict[str, str] = {}
+            base_line = len(existing.spans)
+            for offset, sp in enumerate(spans, start=1):
+                new_line = base_line + offset
+                new_id = f"{cand_id}-L{new_line}"
+                span_id_map[sp.id] = new_id
+                existing.spans.append(
+                    ExtractedSpanSchema(
+                        id=new_id,
+                        lineNumber=new_line,
+                        text=sp.text,
+                        confidence=sp.confidence,
+                    )
+                )
+            for fl in flags:
+                if fl.type == "BLANK_ANSWER" and not existing.blankDetected:
+                    continue
+                existing.flags.append(
+                    ExtractedFlagSchema(
+                        type=fl.type,
+                        message=fl.message,
+                        spanId=span_id_map.get(fl.spanId, fl.spanId) if fl.spanId else None,
+                    )
+                )
+            if raw_text:
+                existing.rawText = f"{existing.rawText}\n{raw_text}".strip() if existing.rawText else raw_text
+            existing.blankDetected = existing.blankDetected and blank_detected
+            continue
+
+        entry = StructuredQuestionResultSchema(
+            questionId=cand_id,
+            questionNumber=norm_num,
+            pageNumber=page_no,
+            bbox=bbox,
+            regions=q_regions,
+            rawText=raw_text,
+            blankDetected=blank_detected,
+            spans=spans,
+            flags=flags,
         )
+        results_by_id[cand_id] = entry
+        results.append(entry)
 
     return active_model, results

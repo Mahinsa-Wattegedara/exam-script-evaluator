@@ -6,7 +6,7 @@ FastAPI `0.162.0` backend monolith for the **Exam Script Evaluator** (`ENG-UOM-2
 - **Language:** Python `3.12+`
 - **API Framework:** FastAPI `0.162.0`
 - **Validation & Contracts:** Pydantic `v2` (`extra="forbid"`)
-- **Agent Orchestration:** LangGraph `1.2.0`
+- **Agent Orchestration:** LangGraph `1.2.24` with LangGraph SDK `0.4.14` (security patch update from the original SRS baseline)
 - **ORM & Migrations:** SQLAlchemy `>=2.0.36` + Alembic `>=1.14.0`
 
 ## Quick Start
@@ -40,6 +40,11 @@ uvicorn app.main:app --reload --port 8000
    ```
 4. Configure `AGENT_XMPP_PORT`, `AGENT_A_JID`, `AGENT_A_PASSWORD`, `AGENT_B_JID`, and `AGENT_B_PASSWORD` in `backend/.env`. Keep credentials private. The bundled Prosody configuration is for local development and binds XMPP to loopback.
 5. Start the backend and frontend and sign in as an Admin. Agent messages are persisted by the backend service-role key and streamed to the dashboard only after the Supabase write succeeds.
-
 The evaluator decisions remain deterministic demo fixtures. SPADE supplies the agent runtime and FIPA ACL message construction; no LLM is called.
-
+The evaluator decisions remain deterministic demo fixtures. SPADE supplies the agent runtime and FIPA ACL message construction; no LLM is called.
+## Module 2 approved rubric storage
+## Module 2 approved rubric storage
+Authenticated approval and version retrieval endpoints, database migration setup,
+request examples and verification instructions are documented in
+[Approved rubric storage API](docs/module2-approved-rubrics.md).
+[Approved rubric storage API](docs/module2-approved-rubrics.md).

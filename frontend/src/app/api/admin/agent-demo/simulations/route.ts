@@ -22,6 +22,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export async function POST(request: Request) {
+  const token = (await cookies()).get("ese_session_jwt")?.value;
+  if (!token) {
+    return NextResponse.json({ error: "Administrator session required." }, { status: 401 });
+  }
+
   let body: unknown;
   try {
     body = await request.json();
@@ -44,10 +49,6 @@ export async function POST(request: Request) {
     scenario_id: body.scenario_id,
     ablation_mode: body.ablation_mode,
   };
-  const token = (await cookies()).get(SESSION_COOKIE_NAME)?.value;
-  if (!token) {
-    return NextResponse.json({ error: "Sign in as an Admin to run this demo." }, { status: 401 });
-  }
 
   const backendUrl = (process.env.BACKEND_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 

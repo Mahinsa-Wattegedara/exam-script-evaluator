@@ -4,13 +4,13 @@ import type { ApprovalStatus, FlagType, MaskStatus, RoutingStatus } from "@/lib/
 
 type Tone = "slate" | "indigo" | "green" | "amber" | "red" | "blue" | "violet";
 const TONES: Record<Tone, string> = {
-  slate: "bg-slate-100 text-slate-700 ring-slate-200",
-  indigo: "bg-indigo-50 text-indigo-700 ring-indigo-200",
+  slate: "bg-primary-tint text-secondary ring-border",
+  indigo: "bg-primary-tint text-primary-text ring-primary-text/20",
   green: "bg-emerald-50 text-emerald-700 ring-emerald-200",
   amber: "bg-amber-50 text-amber-800 ring-amber-200",
   red: "bg-rose-50 text-rose-700 ring-rose-200",
-  blue: "bg-sky-50 text-sky-700 ring-sky-200",
-  violet: "bg-violet-50 text-violet-700 ring-violet-200",
+  blue: "bg-role-evaluator-a-tint text-role-evaluator-a ring-role-evaluator-a-tint",
+  violet: "bg-role-teacher-tint text-role-teacher ring-role-teacher-tint",
 };
 
 export function Badge({ tone = "slate", children, title }: { tone?: Tone; children: React.ReactNode; title?: string }) {
@@ -54,15 +54,15 @@ export const flagMeta: Record<FlagType, { tone: Tone; label: string }> = {
 };
 
 export function Card({ children, className = "" }: { children: React.ReactNode; className?: string }) {
-  return <section className={`rounded-xl border border-slate-200 bg-white shadow-sm ${className}`}>{children}</section>;
+  return <section className={`rounded-2xl border border-border bg-white shadow-sm ${className}`}>{children}</section>;
 }
 
 export function CardHeader({ title, sub, right }: { title: string; sub?: string; right?: React.ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-3.5">
+    <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-3.5">
       <div>
-        <h2 className="text-sm font-semibold text-slate-900">{title}</h2>
-        {sub && <p className="mt-0.5 text-xs text-slate-500">{sub}</p>}
+        <h2 className="text-sm font-semibold text-ink">{title}</h2>
+        {sub && <p className="mt-0.5 text-xs text-muted">{sub}</p>}
       </div>
       {right}
     </div>
@@ -73,8 +73,8 @@ export function PageHeader({ title, sub, right }: { title: string; sub?: string;
   return (
     <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1 className="text-lg font-semibold text-slate-900">{title}</h1>
-        {sub && <p className="mt-0.5 text-xs text-slate-500">{sub}</p>}
+        <h1 className="text-lg font-semibold text-ink">{title}</h1>
+        {sub && <p className="mt-0.5 text-xs text-muted">{sub}</p>}
       </div>
       {right}
     </div>
@@ -84,11 +84,11 @@ export function PageHeader({ title, sub, right }: { title: string; sub?: string;
 type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "danger" | "ghost" | "success"; size?: "sm" | "md" };
 export function Button({ variant = "secondary", size = "md", className = "", ...p }: BtnProps) {
   const v = {
-    primary: "bg-indigo-600 text-white hover:bg-indigo-700 disabled:bg-indigo-300",
-    success: "bg-emerald-600 text-white hover:bg-emerald-700 disabled:bg-emerald-300",
-    secondary: "bg-white text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50 disabled:text-slate-400",
+    primary: "bg-primary text-deep hover:bg-primary-hover disabled:bg-primary/50",
+    success: "bg-emerald-700 text-white hover:bg-emerald-800 disabled:bg-emerald-300",
+    secondary: "bg-white text-secondary ring-1 ring-border hover:bg-bg disabled:text-muted",
     danger: "bg-white text-rose-700 ring-1 ring-rose-300 hover:bg-rose-50 disabled:text-rose-300",
-    ghost: "text-slate-600 hover:bg-slate-100 disabled:text-slate-300",
+    ghost: "text-secondary hover:bg-primary-tint disabled:text-muted",
   }[variant];
   const s = size === "sm" ? "px-2.5 py-1 text-xs" : "px-3.5 py-2 text-sm";
   return <button {...p} className={`inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition disabled:cursor-not-allowed ${v} ${s} ${className}`} />;
@@ -104,12 +104,12 @@ export function Stepper({ steps, current }: { steps: readonly string[]; current:
           <li key={s} className="flex items-center gap-1" title={s}>
             <span
               className={`flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[10px] font-bold ${
-                done ? (now ? "bg-indigo-600 text-white" : "bg-emerald-500 text-white") : "bg-slate-200 text-slate-500"
+                done ? (now ? "bg-primary text-deep" : "bg-emerald-700 text-white") : "bg-border text-muted"
               }`}
             >
               {done && !now ? "✓" : i + 1}
             </span>
-            {i < steps.length - 1 && <span className={`h-0.5 w-4 ${i < current - 1 ? "bg-emerald-400" : "bg-slate-200"}`} />}
+            {i < steps.length - 1 && <span className={`h-0.5 w-4 ${i < current - 1 ? "bg-emerald-400" : "bg-border"}`} />}
           </li>
         );
       })}
@@ -119,9 +119,9 @@ export function Stepper({ steps, current }: { steps: readonly string[]; current:
 
 export function EmptyState({ title, body, action }: { title: string; body?: string; action?: React.ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 px-6 py-10 text-center">
-      <div className="text-sm font-semibold text-slate-700">{title}</div>
-      {body && <p className="mt-1 max-w-md text-xs text-slate-500">{body}</p>}
+    <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border px-6 py-10 text-center">
+      <div className="text-sm font-semibold text-secondary">{title}</div>
+      {body && <p className="mt-1 max-w-md text-xs text-muted">{body}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   );
@@ -143,29 +143,33 @@ export function Modal({
   maxWidth?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     if (!open) return;
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onCloseRef.current();
     window.addEventListener("keydown", k);
-    ref.current?.querySelector<HTMLElement>("textarea,input,button")?.focus();
+    if (ref.current && !ref.current.contains(document.activeElement)) {
+      ref.current.querySelector<HTMLElement>("textarea,input")?.focus();
+    }
     return () => window.removeEventListener("keydown", k);
-  }, [open, onClose]);
+  }, [open]);
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" role="dialog" aria-modal="true" aria-label={title}>
       <div ref={ref} className={`w-full ${maxWidth} rounded-xl bg-white shadow-xl max-h-[92vh] flex flex-col`}>
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-3.5 text-sm font-semibold">
+        <div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-3.5 text-sm font-semibold">
           <span>{title}</span>
           <button
             onClick={onClose}
-            className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition"
+            className="rounded p-1 text-muted hover:bg-primary-tint hover:text-secondary transition"
             aria-label="Close modal"
           >
             ✕
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto px-5 py-4 text-sm text-slate-700">{children}</div>
-        {footer && <div className="shrink-0 flex justify-end gap-2 border-t border-slate-100 px-5 py-3">{footer}</div>}
+        <div className="flex-1 overflow-y-auto px-5 py-4 text-sm text-secondary">{children}</div>
+        {footer && <div className="shrink-0 flex justify-end gap-2 border-t border-border px-5 py-3">{footer}</div>}
       </div>
     </div>
   );
@@ -175,7 +179,7 @@ export function Alert({ tone = "amber", title, children }: { tone?: "amber" | "r
   const c = {
     amber: "border-amber-200 bg-amber-50 text-amber-900",
     red: "border-rose-200 bg-rose-50 text-rose-900",
-    blue: "border-sky-200 bg-sky-50 text-sky-900",
+    blue: "border-role-evaluator-a-tint bg-role-evaluator-a-tint text-role-evaluator-a",
     green: "border-emerald-200 bg-emerald-50 text-emerald-900",
   }[tone];
   return (

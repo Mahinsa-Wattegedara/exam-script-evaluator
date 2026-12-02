@@ -35,7 +35,7 @@ export function PageImage({
             className="absolute flex items-center justify-center gap-1.5 border-2 border-emerald-500 bg-slate-950/85 px-2 py-1 text-center shadow-lg backdrop-blur-[2px]"
             style={pos(image.maskRect)}
           >
-            <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-500 text-[10px] font-bold text-white">
+            <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-700 text-[10px] font-bold text-white">
               ✓
             </span>
             <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">

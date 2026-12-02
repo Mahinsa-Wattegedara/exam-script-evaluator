@@ -103,6 +103,13 @@ class ExtractedFlagSchema(BaseModel):
     spanId: Optional[str] = None
 
 
+class QuestionRegionBoxSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pageNumber: int = Field(..., ge=1)
+    bbox: RectSchema
+
+
 class StructuredQuestionResultSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -110,6 +117,7 @@ class StructuredQuestionResultSchema(BaseModel):
     questionNumber: Optional[str] = None
     pageNumber: Optional[int] = Field(default=None, ge=1)
     bbox: Optional[RectSchema] = None
+    regions: list[QuestionRegionBoxSchema] = Field(default_factory=list)
     rawText: str
     blankDetected: bool = False
     spans: list[ExtractedSpanSchema] = Field(default_factory=list)

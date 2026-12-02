@@ -57,7 +57,7 @@ export default function ScriptWorkspacePage() {
     return (
       <div className="space-y-4">
         <Alert tone="red" title="Script not found" />
-        <Link href="/scripts" className="text-sm font-medium text-indigo-600 hover:underline">
+        <Link href="/scripts" className="text-sm font-medium text-primary-text hover:underline">
           ← Back to scripts
         </Link>
       </div>
@@ -70,8 +70,14 @@ export default function ScriptWorkspacePage() {
   const scriptRegions = state.regions.filter((r) => r.scriptId === script.id);
   const pageRegions = scriptRegions.filter((r) => r.imageId === currentImg?.id);
   const activeRegion = scriptRegions.find((r) => r.id === activeRegionId) || null;
-  const isSelectedMapped = scriptRegions.some((r) => r.questionId === selectedQuestionId);
-  const selectedRegion = scriptRegions.find((r) => r.questionId === selectedQuestionId) || null;
+  const selectedQuestionRegions = scriptRegions
+    .filter((r) => r.questionId === selectedQuestionId)
+    .sort((a, b) => a.sequenceOrder - b.sequenceOrder);
+  const isSelectedMapped = selectedQuestionRegions.length > 0;
+  const selectedRegion = selectedQuestionRegions[0] || null;
+  const mappedQuestionCount = state.assessment.questions.filter((q) =>
+    scriptRegions.some((r) => r.questionId === q.id),
+  ).length;
 
   // Keep selectedQuestionId aligned to an existing question
   useEffect(() => {
@@ -223,6 +229,7 @@ export default function ScriptWorkspacePage() {
           questionNumber?: string;
           pageNumber?: number;
           bbox?: Rect;
+          regions?: { pageNumber: number; bbox: Rect }[];
           rawText: string;
           blankDetected: boolean;
           spans: { id: string; lineNumber: number; text: string; confidence: number | string }[];
@@ -262,16 +269,17 @@ export default function ScriptWorkspacePage() {
           .filter((r) => r.questionId === q.id)
           .sort((a, b) => a.sequenceOrder - b.sequenceOrder);
         if (!regs.length) continue;
-        const firstReg = regs[0];
-        const im = imgs.find((i) => i.id === firstReg.imageId) ?? imgs[0];
-        const { mimeType, base64Data } = await cropRegionToBase64(im, firstReg.bbox);
-        regionsPayload.push({
-          questionId: q.id,
-          questionNumber: q.number,
-          pageNumber: im.pageNumber,
-          mimeType,
-          base64Data,
-        });
+        for (const reg of regs) {
+          const im = imgs.find((i) => i.id === reg.imageId) ?? imgs[0];
+          const { mimeType, base64Data } = await cropRegionToBase64(im, reg.bbox);
+          regionsPayload.push({
+            questionId: q.id,
+            questionNumber: q.number,
+            pageNumber: im.pageNumber,
+            mimeType,
+            base64Data,
+          });
+        }
       }
 
       const res = await fetch("/api/ocr/structured", {
@@ -287,6 +295,7 @@ export default function ScriptWorkspacePage() {
           questionNumber?: string;
           pageNumber?: number;
           bbox?: Rect;
+          regions?: { pageNumber: number; bbox: Rect }[];
           rawText: string;
           blankDetected: boolean;
           spans: { id: string; lineNumber: number; text: string; confidence: number | string }[];
@@ -324,11 +333,11 @@ export default function ScriptWorkspacePage() {
         }
       />
 
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+      <div className="flex flex-wrap gap-2 border-b border-border pb-3">
         <button
           onClick={() => setTab("order")}
           className={`flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
-            tab === "order" ? "bg-indigo-600 text-white" : "bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
+            tab === "order" ? "bg-primary text-deep" : "bg-white text-secondary ring-1 ring-border hover:bg-bg"
           }`}
         >
           <span>1. Order pages</span>
@@ -337,7 +346,7 @@ export default function ScriptWorkspacePage() {
         <button
           onClick={() => setTab("mask")}
           className={`flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
-            tab === "mask" ? "bg-indigo-600 text-white" : "bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
+            tab === "mask" ? "bg-primary text-deep" : "bg-white text-secondary ring-1 ring-border hover:bg-bg"
           }`}
         >
           <span>2. Mask header</span>
@@ -348,7 +357,7 @@ export default function ScriptWorkspacePage() {
         <button
           onClick={() => setTab("map")}
           className={`flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition ${
-            tab === "map" ? "bg-indigo-600 text-white" : "bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
+            tab === "map" ? "bg-primary text-deep" : "bg-white text-secondary ring-1 ring-border hover:bg-bg"
           }`}
         >
           <span>3. Map & extract answers</span>
@@ -390,17 +399,17 @@ export default function ScriptWorkspacePage() {
           />
           <div className="grid gap-5 p-5 sm:grid-cols-2 lg:grid-cols-3">
             {imgs.map((im, idx) => (
-              <div key={im.id} className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
-                <div className="flex items-center justify-between border-b border-slate-200 bg-white px-3.5 py-2">
-                  <span className="text-xs font-semibold text-slate-800">Page {im.pageNumber}</span>
-                  <span className="text-[11px] text-slate-400">{formatBytes(im.fileSizeBytes)}</span>
+              <div key={im.id} className="flex flex-col overflow-hidden rounded-xl border border-border bg-bg">
+                <div className="flex items-center justify-between border-b border-border bg-white px-3.5 py-2">
+                  <span className="text-xs font-semibold text-secondary">Page {im.pageNumber}</span>
+                  <span className="text-[11px] text-muted">{formatBytes(im.fileSizeBytes)}</span>
                 </div>
                 <div className="p-3">
-                  <div className="overflow-hidden rounded border border-slate-300 bg-white">
+                  <div className="overflow-hidden rounded border border-border bg-white">
                     <PageImage image={im} />
                   </div>
                 </div>
-                <div className="mt-auto flex items-center justify-between border-t border-slate-200 bg-white px-3 py-2">
+                <div className="mt-auto flex items-center justify-between border-t border-border bg-white px-3 py-2">
                   <div className="flex gap-1.5">
                     <Button size="sm" disabled={idx === 0} onClick={() => movePage(idx, -1)}>
                       ← Left
@@ -430,7 +439,7 @@ export default function ScriptWorkspacePage() {
             />
             <div className="p-4 sm:p-5 space-y-4">
               {/* Page Navigator bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
                 <div className="flex flex-wrap items-center gap-2">
                   {imgs.map((im) => (
                     <button
@@ -438,8 +447,8 @@ export default function ScriptWorkspacePage() {
                       onClick={() => setSelectedImageId(im.id)}
                       className={`flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
                         im.id === currentImg.id
-                          ? "bg-[color:var(--x-ink,#111827)] text-white shadow-xs"
-                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                          ? "bg-ink text-white shadow-xs"
+                          : "bg-primary-tint text-secondary hover:bg-border"
                       }`}
                     >
                       <span>Page {im.pageNumber}</span>
@@ -472,8 +481,8 @@ export default function ScriptWorkspacePage() {
               </div>
 
               {/* Scrollable image viewport - Constrained to max-h so it never pushes controls away */}
-              <div className="max-h-[600px] overflow-auto rounded-xl border border-slate-200 bg-slate-100/70 p-3 sm:p-4 flex justify-center items-start shadow-inner">
-                <div className="max-w-2xl w-full overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm">
+              <div className="max-h-[600px] overflow-auto rounded-xl border border-border bg-primary-tint/70 p-3 sm:p-4 flex justify-center items-start shadow-inner">
+                <div className="max-w-2xl w-full overflow-hidden rounded-lg border border-border bg-white shadow-sm">
                   <ReactCrop crop={maskCrop} onChange={(_, pctCrop) => setMaskCrop(pctCrop)} className="block w-full">
                     <div className="relative">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -500,7 +509,7 @@ export default function ScriptWorkspacePage() {
                   </ReactCrop>
                 </div>
               </div>
-              <p className="text-center text-xs text-slate-500">
+              <p className="text-center text-xs text-muted">
                 Tip: Click and drag a rectangle over the student identity header (name, ID). Scroll vertically inside the container to see full page.
               </p>
             </div>
@@ -511,12 +520,12 @@ export default function ScriptWorkspacePage() {
             <Card>
               <CardHeader
                 title="Masking actions"
-                right={<span className="text-xs text-slate-500">Page {currentImg.pageNumber}/{imgs.length}</span>}
+                right={<span className="text-xs text-muted">Page {currentImg.pageNumber}/{imgs.length}</span>}
               />
               <div className="space-y-3 p-5">
-                <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 text-xs text-slate-600">
-                  <p className="font-semibold text-slate-800 mb-0.5">Step 2: Anonymization</p>
-                  Drag to select student details and click <strong className="text-indigo-700">Apply mask</strong>, or mark as having no header.
+                <div className="rounded-xl bg-bg border border-border/80 p-3 text-xs text-secondary">
+                  <p className="font-semibold text-secondary mb-0.5">Step 2: Anonymization</p>
+                  Drag to select student details and click <strong className="text-primary-text">Apply mask</strong>, or mark as having no header.
                 </div>
 
                 <div className="space-y-2 pt-1">
@@ -534,7 +543,7 @@ export default function ScriptWorkspacePage() {
                     Apply mask
                   </Button>
                   <Button
-                    className="w-full justify-center py-2 text-xs font-medium bg-white hover:bg-slate-50 border border-slate-200"
+                    className="w-full justify-center py-2 text-xs font-medium bg-white hover:bg-bg border border-border"
                     onClick={() => {
                       actions.setNoHeader(script.id, currentImg.id);
                       const nextUnmasked = imgs.find((im) => im.id !== currentImg.id && im.maskStatus === "PENDING");
@@ -549,7 +558,7 @@ export default function ScriptWorkspacePage() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="w-full justify-center text-xs text-slate-500 hover:text-rose-600"
+                      className="w-full justify-center text-xs text-muted hover:text-rose-600"
                       onClick={() => actions.clearMask(script.id, currentImg.id)}
                     >
                       Clear mask
@@ -557,13 +566,30 @@ export default function ScriptWorkspacePage() {
                   )}
                 </div>
 
-                <div className="border-t border-slate-100 pt-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between text-xs text-slate-500">
+                <div className="border-t border-border pt-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs text-muted">
                     <span>Masking status:</span>
-                    <span className="font-semibold text-slate-800">
+                    <span className="font-semibold text-secondary">
                       {imgs.filter((i) => i.maskStatus !== "PENDING").length} of {imgs.length} completed
                     </span>
                   </div>
+                  {currentImg.maskStatus !== "PENDING" && (
+                    <div
+                      className={`rounded-lg border px-2.5 py-2 text-[11px] ${
+                        currentImg.storageSynced
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                          : currentImg.storageError
+                            ? "border-amber-200 bg-amber-50 text-amber-800"
+                            : "border-border bg-bg text-secondary"
+                      }`}
+                    >
+                      {currentImg.storageSynced
+                        ? "✓ Masked copy synced to private Supabase Storage (original stays local)."
+                        : currentImg.storageError
+                          ? `Cloud sync pending: ${currentImg.storageError}`
+                          : "Syncing masked copy to Supabase Storage…"}
+                    </div>
+                  )}
                   <Button
                     variant="success"
                     className="w-full justify-center py-2.5 text-xs font-semibold shadow-xs"
@@ -610,7 +636,7 @@ export default function ScriptWorkspacePage() {
               }
             />
             <div className="p-4 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
                 <div className="flex flex-wrap items-center gap-2">
                   {imgs.map((im) => {
                     const cnt = scriptRegions.filter((r) => r.imageId === im.id).length;
@@ -620,8 +646,8 @@ export default function ScriptWorkspacePage() {
                         onClick={() => setSelectedImageId(im.id)}
                         className={`flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
                           im.id === currentImg.id
-                            ? "bg-[color:var(--x-ink,#111827)] text-white shadow-xs"
-                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                            ? "bg-ink text-white shadow-xs"
+                            : "bg-primary-tint text-secondary hover:bg-border"
                         }`}
                       >
                         <span>Page {im.pageNumber}</span>
@@ -654,19 +680,23 @@ export default function ScriptWorkspacePage() {
                 </div>
               </div>
 
-              <div className="max-h-[600px] overflow-auto rounded-xl border border-slate-200 bg-slate-100/70 p-3 sm:p-4 flex justify-center items-start shadow-inner">
-                <div className="max-w-2xl w-full overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm">
+              <div className="max-h-[600px] overflow-auto rounded-xl border border-border bg-primary-tint/70 p-3 sm:p-4 flex justify-center items-start shadow-inner">
+                <div className="max-w-2xl w-full overflow-hidden rounded-lg border border-border bg-white shadow-sm">
                   <ReactCrop crop={regionCrop} onChange={(_, pctCrop) => setRegionCrop(pctCrop)} className="block w-full">
                     <PageImage
                       image={currentImg}
                       overlays={pageRegions.map((r) => {
                         const idx = qIndex(r.questionId);
+                        const qRegs = scriptRegions
+                          .filter((x) => x.questionId === r.questionId)
+                          .sort((a, b) => a.sequenceOrder - b.sequenceOrder);
+                        const partIdx = qRegs.findIndex((x) => x.id === r.id) + 1;
                         return {
                           id: r.id,
                           rect: r.bbox,
                           color: QUESTION_COLORS[idx % QUESTION_COLORS.length],
                           active: r.id === activeRegionId,
-                          label: qNum(r.questionId),
+                          label: qRegs.length > 1 ? `${qNum(r.questionId)} (${partIdx}/${qRegs.length})` : qNum(r.questionId),
                           onClick: () => handleStartEditRegion(r),
                         };
                       })}
@@ -674,7 +704,7 @@ export default function ScriptWorkspacePage() {
                   </ReactCrop>
                 </div>
               </div>
-              <p className="text-center text-xs text-slate-500">
+              <p className="text-center text-xs text-muted">
                 Tip: Click an existing box or drag handles to frame a question's answer. Click Assign or Save.
               </p>
             </div>
@@ -693,8 +723,10 @@ export default function ScriptWorkspacePage() {
               <div className="space-y-3 p-5">
                 <div className="grid grid-cols-2 gap-1.5">
                   {state.assessment.questions.map((q, i) => {
-                    const reg = scriptRegions.find((r) => r.questionId === q.id);
-                    const isMapped = !!reg;
+                    const qRegs = scriptRegions
+                      .filter((r) => r.questionId === q.id)
+                      .sort((a, b) => a.sequenceOrder - b.sequenceOrder);
+                    const isMapped = qRegs.length > 0;
                     const isSelected = selectedQuestionId === q.id;
                     const isEditing = activeRegion?.questionId === q.id;
                     const color = QUESTION_COLORS[i % QUESTION_COLORS.length];
@@ -705,20 +737,16 @@ export default function ScriptWorkspacePage() {
                         type="button"
                         onClick={() => {
                           setSelectedQuestionId(q.id);
-                          if (reg) {
-                            handleStartEditRegion(reg);
-                          } else {
-                            setActiveRegionId(null);
-                          }
+                          setActiveRegionId(null);
                         }}
                         className={`relative flex items-center justify-between rounded-xl border px-3 py-2 text-left text-xs font-medium transition cursor-pointer ${
                           isEditing
                             ? "border-amber-400 bg-amber-50/90 text-amber-950 ring-2 ring-amber-300 shadow-xs"
-                            : isSelected && !isMapped
-                            ? "border-indigo-600 bg-indigo-50 text-indigo-900 ring-2 ring-indigo-200 shadow-xs"
+                            : isSelected
+                            ? "border-border bg-primary-tint text-ink ring-2 ring-primary-text/20 shadow-xs"
                             : isMapped
                             ? "border-emerald-200 bg-emerald-50/40 text-emerald-950 hover:bg-emerald-50"
-                            : "border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
+                            : "border-border bg-white hover:bg-bg text-secondary"
                         }`}
                       >
                         <span className="flex items-center gap-1.5">
@@ -728,10 +756,10 @@ export default function ScriptWorkspacePage() {
                         <span className="text-[11px] font-medium">
                           {isMapped ? (
                             <span className="inline-flex items-center gap-0.5 text-emerald-700 font-semibold text-[10px]">
-                              <span>✓</span> Mapped
+                              <span>✓</span> {qRegs.length > 1 ? `${qRegs.length} parts` : "Mapped"}
                             </span>
                           ) : (
-                            <span className="text-slate-400">Ready</span>
+                            <span className="text-muted">Ready</span>
                           )}
                         </span>
                       </button>
@@ -756,7 +784,7 @@ export default function ScriptWorkspacePage() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="flex-1 justify-center text-xs text-slate-600 hover:bg-slate-100"
+                        className="flex-1 justify-center text-xs text-secondary hover:bg-primary-tint"
                         onClick={handleCancelEdit}
                       >
                         Cancel
@@ -774,15 +802,24 @@ export default function ScriptWorkspacePage() {
                 ) : isSelectedMapped && selectedRegion ? (
                   <div className="space-y-2 pt-1">
                     <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 text-xs text-emerald-900 flex items-center justify-between">
-                      <span><strong>{qNum(selectedQuestionId)}</strong> is already mapped</span>
-                      <span className="text-[10px] text-emerald-700">1 question per map</span>
+                      <span>
+                        <strong>{qNum(selectedQuestionId)}</strong> mapped ({selectedQuestionRegions.length}{" "}
+                        {selectedQuestionRegions.length === 1 ? "region" : "joined regions"})
+                      </span>
+                      <span className="text-[10px] text-emerald-700">M1-03 continuation ready</span>
                     </div>
                     <Button
                       variant="primary"
                       className="w-full justify-center py-2.5 text-xs font-semibold shadow-xs"
+                      onClick={handleAssignOrUpdate}
+                    >
+                      + Join continuation region to {qNum(selectedQuestionId)} (Page {currentImg.pageNumber})
+                    </Button>
+                    <Button
+                      className="w-full justify-center py-2 text-xs font-semibold bg-white hover:bg-bg border border-border"
                       onClick={() => handleStartEditRegion(selectedRegion)}
                     >
-                      ✎ Edit {qNum(selectedQuestionId)} crop boundaries
+                      ✎ Edit {qNum(selectedQuestionId)} Part 1 crop
                     </Button>
                   </div>
                 ) : (
@@ -794,7 +831,7 @@ export default function ScriptWorkspacePage() {
                     >
                       + Assign to {qNum(selectedQuestionId)}
                     </Button>
-                    {scriptRegions.length > 0 && scriptRegions.length === state.assessment.questions.length && (
+                    {mappedQuestionCount > 0 && mappedQuestionCount === state.assessment.questions.length && (
                       <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5 text-center text-xs text-emerald-800">
                         ✓ All {state.assessment.questions.length} questions mapped! You can now proceed to extract & review.
                       </div>
@@ -808,75 +845,116 @@ export default function ScriptWorkspacePage() {
               <CardHeader
                 title={`Mapped regions (${scriptRegions.length})`}
                 right={
-                  scriptRegions.length > 0 && (
+                  mappedQuestionCount > 0 && (
                     <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                      {scriptRegions.length} of {state.assessment.questions.length} mapped
+                      {mappedQuestionCount} of {state.assessment.questions.length} questions
                     </span>
                   )
                 }
               />
-              <div className="divide-y divide-slate-100 max-h-[380px] overflow-y-auto">
+              <div className="divide-y divide-border max-h-[380px] overflow-y-auto">
                 {scriptRegions.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-slate-500 space-y-1">
-                    <p className="font-semibold text-slate-700">No regions mapped yet</p>
-                    <p>Frame the student's answer on the script and click "+ Assign".</p>
+                  <div className="p-6 text-center text-xs text-muted space-y-1">
+                    <p className="font-semibold text-secondary">No regions mapped yet</p>
+                    <p>Frame the student&apos;s answer on the script and click &quot;+ Assign&quot;.</p>
                   </div>
                 ) : (
-                  state.assessment.questions.map((q, i) => {
-                    const reg = scriptRegions.find((r) => r.questionId === q.id);
-                    if (!reg) return null;
-                    const im = imgs.find((x) => x.id === reg.imageId);
-                    const isEditing = activeRegion?.id === reg.id;
+                  state.assessment.questions.flatMap((q, i) => {
+                    const qRegs = scriptRegions
+                      .filter((r) => r.questionId === q.id)
+                      .sort((a, b) => a.sequenceOrder - b.sequenceOrder);
                     const color = QUESTION_COLORS[i % QUESTION_COLORS.length];
 
-                    return (
-                      <div key={q.id} className={`p-3 transition ${isEditing ? "bg-amber-50/60" : "hover:bg-slate-50/50"}`}>
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <span className="size-2.5 rounded-full shrink-0" style={{ background: color }} />
-                            <span className="font-bold text-xs text-slate-800">{q.number}</span>
-                            <span className="text-[11px] text-slate-500">Page {im?.pageNumber ?? 1}</span>
+                    return qRegs.map((reg, partIdx) => {
+                      const im = imgs.find((x) => x.id === reg.imageId);
+                      const isEditing = activeRegion?.id === reg.id;
+                      return (
+                        <div key={reg.id} className={`p-3 transition ${isEditing ? "bg-amber-50/60" : "hover:bg-bg/50"}`}>
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <div className="flex items-center gap-2">
+                              <span className="size-2.5 rounded-full shrink-0" style={{ background: color }} />
+                              <span className="font-bold text-xs text-secondary">
+                                {q.number}
+                                {qRegs.length > 1 ? ` · Part ${partIdx + 1}` : ""}
+                              </span>
+                              <span className="text-[11px] text-muted">Page {im?.pageNumber ?? 1}</span>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              {qRegs.length > 1 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={partIdx === 0}
+                                    onClick={() => actions.moveRegion(reg.id, -1)}
+                                    className="rounded px-1.5 py-0.5 text-[11px] text-secondary hover:bg-primary-tint disabled:opacity-30 cursor-pointer"
+                                    title="Move continuation part earlier"
+                                  >
+                                    ↑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={partIdx === qRegs.length - 1}
+                                    onClick={() => actions.moveRegion(reg.id, 1)}
+                                    className="rounded px-1.5 py-0.5 text-[11px] text-secondary hover:bg-primary-tint disabled:opacity-30 cursor-pointer"
+                                    title="Move continuation part later"
+                                  >
+                                    ↓
+                                  </button>
+                                </>
+                              )}
+                              <select
+                                aria-label={`Reassign region for ${q.number}`}
+                                value={reg.questionId}
+                                onChange={(e) => actions.reassignRegion(reg.id, e.target.value)}
+                                className="rounded border border-border bg-white px-1.5 py-0.5 text-[11px] font-medium text-secondary hover:border-border"
+                                title="Reassign region to another question (M1-03)"
+                              >
+                                {state.assessment.questions.map((opt) => (
+                                  <option key={opt.id} value={opt.id}>
+                                    {opt.number}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditRegion(reg)}
+                                className={`rounded px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer border ${
+                                  isEditing
+                                    ? "bg-amber-100 text-amber-900 border-amber-300"
+                                    : "bg-primary-tint text-primary-text hover:bg-primary-tint border-border"
+                                }`}
+                                title="Click to adjust crop handles on image"
+                              >
+                                ✎ Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  actions.deleteRegion(reg.id);
+                                  if (activeRegionId === reg.id) setActiveRegionId(null);
+                                  setSelectedQuestionId(q.id);
+                                }}
+                                className="rounded px-1.5 py-0.5 text-xs text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                title="Remove mapping"
+                              >
+                                ✕
+                              </button>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
+                          {im && (
+                            <div
                               onClick={() => handleStartEditRegion(reg)}
-                              className={`rounded px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer border ${
-                                isEditing
-                                  ? "bg-amber-100 text-amber-900 border-amber-300"
-                                  : "bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border-indigo-200"
+                              className={`mt-2 overflow-hidden rounded border bg-white cursor-pointer max-h-24 transition ${
+                                isEditing ? "border-amber-400 ring-2 ring-amber-300/60" : "border-border hover:border-border"
                               }`}
-                              title="Click to adjust crop handles on image"
+                              title="Click to edit this crop on the script"
                             >
-                              ✎ Edit crop
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                actions.deleteRegion(reg.id);
-                                if (activeRegionId === reg.id) setActiveRegionId(null);
-                                setSelectedQuestionId(q.id);
-                              }}
-                              className="rounded px-1.5 py-0.5 text-xs text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              title="Remove mapping"
-                            >
-                              ✕
-                            </button>
-                          </div>
+                              <RegionCrop image={im} rect={reg.bbox} />
+                            </div>
+                          )}
                         </div>
-                        {im && (
-                          <div
-                            onClick={() => handleStartEditRegion(reg)}
-                            className={`mt-2 overflow-hidden rounded border bg-white cursor-pointer max-h-24 transition ${
-                              isEditing ? "border-amber-400 ring-2 ring-amber-300/60" : "border-slate-200 hover:border-indigo-400"
-                            }`}
-                            title="Click to edit this crop on the script"
-                          >
-                            <RegionCrop image={im} rect={reg.bbox} />
-                          </div>
-                        )}
-                      </div>
-                    );
+                      );
+                    });
                   })
                 )}
               </div>
