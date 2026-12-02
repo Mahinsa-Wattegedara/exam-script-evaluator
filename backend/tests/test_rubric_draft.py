@@ -1,3 +1,4 @@
+import asyncio
 import copy
 import json
 import os
@@ -10,9 +11,15 @@ from app.main import app
 from app.schemas.auth import SessionUserSchema
 from app.schemas.module2 import RubricDraftRequest
 from app.services.crypto_service import sign_session_jwt
-from app.services.rubric_agent import create_rubric_draft
-from app.services.rubric_draft import RubricCandidate, read_rubric_source
-from app.services.rubric_validation import check_rubric_source, check_source_consistency, parse_rubric_questions
+from app.services.rubric_agent import create_rubric_draft, plan_chunks, preview_rubric_scan
+from app.services.rubric_draft import RubricCandidate
+from app.services.rubric_validation import (
+    RubricEvidenceMismatch,
+    check_rubric_source,
+    check_source_consistency,
+    decode_rubric_questions,
+    parse_rubric_questions,
+)
 
 
 def _teacher_headers():
@@ -75,6 +82,31 @@ class RubricValidationTests(unittest.TestCase):
         self.assertEqual(questions[0].criteria[0].scoringGuide[1].marks, 1)
         self.assertIn("hides internal state", questions[0].criteria[0].acceptedAlternatives[0])
 
+    def test_derives_allowed_scores_from_the_guide_if_omitted(self):
+        data = draft()
+        point = data["questions"][0]["criteria"][0]
+        del point["allowedPartialCredits"]
+        point["scoringGuide"][1]["marks"] = "1 mark"
+        question, = parse_rubric_questions(json.dumps(data))
+        self.assertEqual(question.criteria[0].allowedPartialCredits, [0, 1, 2])
+
+    def test_evidence_line_must_belong_to_the_linked_answer_and_question(self):
+        source = (
+            "Q1. Other question. [2 marks]\nAn answer to Q1.\n"
+            "Q2. Define encapsulation. [2 marks]\nBundles data and methods.\nOther part’s answer."
+        )
+        data = draft()
+        question = data["questions"][0]
+        question["number"] = "Q2"
+        question["subquestions"][0]["answerLines"] = [4]
+        point = question["criteria"][0]
+        del point["sourceExcerpt"]
+        for reference in (2, 5, 6, True):
+            with self.subTest(reference=reference):
+                point["sourceLine"] = reference
+                with self.assertRaises(RubricEvidenceMismatch):
+                    decode_rubric_questions(json.dumps(data), source)
+
     def test_accepts_scoring_table_without_separate_model_answer(self):
         data = draft()
         question = data["questions"][0]
@@ -135,6 +167,90 @@ class RubricValidationTests(unittest.TestCase):
 
 
 class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
+    async def test_marked_model_answer_parts_are_assembled_and_only_failed_part_is_retried(self):
+        source = (
+            "Objects | Sample model answer   Page 1\nTotal: 4 marks\n"
+            "Q1. Classes (4 marks)\n"
+            "Q1(a). Define encapsulation. (2 marks)\n"
+            "Bundle state with methods.\nRestrict access to internal state.\n"
+            "Q1(b). Define abstraction\nand give an example. (2 marks)\n"
+            "Expose an operation through the public interface.\n"
+            "Objects | Sample model answer   Page 2"
+        )
+        calls = []
+
+        async def generate(transcript, error, _previous, *, marked_part, **_kwargs):
+            calls.append((marked_part.label, error is not None))
+            self.assertEqual(transcript, marked_part.originalAnswer)
+            point = draft()["questions"][0]["criteria"][0]
+            for field in ("id", "subquestionId", "sourceExcerpt"):
+                del point[field]
+            if marked_part.label == "Q1(a)":
+                point["sourceLines"] = [1, 2]
+            else:
+                point["sourceLines"] = [1] if error else [2]
+            return RubricCandidate(json.dumps({"criteria": [point]}), "test", "gemini", "test")
+
+        with (
+            patch.dict(os.environ, {"RUBRIC_MAX_ATTEMPTS": "2"}),
+            patch("app.services.rubric_agent.generate_rubric_candidate", side_effect=generate),
+        ):
+            result = await create_rubric_draft(RubricDraftRequest(text=source))
+
+        self.assertCountEqual(calls, [("Q1(a)", False), ("Q1(b)", False), ("Q1(b)", True)])
+        question, = result.questions
+        self.assertEqual(question.maxMarks, 4)
+        self.assertEqual([part.id for part in question.subquestions], ["q1a", "q1b"])
+        self.assertEqual(question.subquestions[1].prompt, "Define abstraction and give an example.")
+        self.assertEqual(question.subquestions[1].originalAnswer, "Expose an operation through the public interface.")
+        self.assertEqual([point.id for point in question.criteria], ["C1", "C2"])
+        self.assertEqual([point.subquestionId for point in question.criteria], ["q1a", "q1b"])
+        self.assertEqual(question.criteria[0].sourceExcerpt, "Bundle state with methods.\nRestrict access to internal state.")
+
+    async def test_line_references_restore_exact_evidence_without_another_model_call(self):
+        source = (
+            "Q2. Define encapsulation. [2 marks]\n"
+            "A class bundles “state” with behaviour.\n"
+            "Private fields protect the object's data."
+        )
+        data = draft()
+        question = data["questions"][0]
+        question["number"] = "Q2"
+        part = question["subquestions"][0]
+        del part["originalAnswer"]
+        part["answerLines"] = [2, 3]
+        point = question["criteria"][0]
+        point.update(sourceLine=2, sourceExcerpt='A class groups "state" with behavior.')
+        candidate = RubricCandidate(json.dumps(data), "test", "gemini", "test")
+
+        with patch("app.services.rubric_agent.generate_rubric_candidate", return_value=candidate) as generator:
+            result = await create_rubric_draft(RubricDraftRequest(text=source))
+
+        question, = result.questions
+        self.assertEqual(question.criteria[0].sourceExcerpt, "A class bundles “state” with behaviour.")
+        self.assertEqual(question.subquestions[0].originalAnswer, "\n".join(source.splitlines()[1:]))
+        generator.assert_awaited_once()
+
+    async def test_scan_preview_transcribes_pages_concurrently_in_page_order(self):
+        payload = RubricDraftRequest(pages=[
+            {"pageNumber": 2, "base64Data": "cGFnZTI="},
+            {"pageNumber": 1, "base64Data": "cGFnZTE="},
+        ])
+        second_page_finished = asyncio.Event()
+
+        async def transcribe(_client, _key, _model, parts, **_kwargs):
+            if parts[1]["inlineData"]["data"] == "cGFnZTE=":
+                await asyncio.wait_for(second_page_finished.wait(), timeout=1)
+                return "ocr-test", {"text": "First question."}
+            second_page_finished.set()
+            return "ocr-test", {"text": "Second question."}
+
+        with (
+            patch("app.services.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
+            patch("app.services.rubric_draft._call_gemini_vision_json", side_effect=transcribe),
+        ):
+            self.assertEqual(await preview_rubric_scan(payload), "[Page 1]\nFirst question.\n\n[Page 2]\nSecond question.")
+
     async def test_scan_preview_never_drafts_even_when_ocr_returns_plausible_text(self):
         source = "Q1. Wave Properties and Calculations [15 marks]\nAn invented answer."
         payload = {
@@ -288,6 +404,34 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(generator.await_count, 2)
         self.assertEqual([question.number for question in result.questions], ["Q1", "Q2"])
 
+    async def test_short_paper_drafts_numbered_questions_concurrently_with_full_context(self):
+        questions_text = (
+            "Q1. Define encapsulation. (2 marks)\nBundles data and methods.\n"
+            "Q2. Define encapsulation with examples. (2 marks)\nBundles data and methods."
+        )
+        source = f"Total 4 marks\n{questions_text}"
+        second_question_finished = asyncio.Event()
+
+        async def generate(transcript, *_args, expected_questions, **_kwargs):
+            self.assertEqual(transcript, source)
+            number, = expected_questions
+            data = draft()
+            data["questions"][0]["number"] = number
+            if number == "Q1":
+                await asyncio.wait_for(second_question_finished.wait(), timeout=1)
+            else:
+                second_question_finished.set()
+            return RubricCandidate(json.dumps(data), "test", "openrouter", "test")
+
+        with patch("app.services.rubric_agent.generate_rubric_candidate", side_effect=generate) as generator:
+            result = await create_rubric_draft(RubricDraftRequest(text=source))
+        self.assertEqual(generator.await_count, 2)
+        self.assertEqual([question.number for question in result.questions], ["Q1", "Q2"])
+        self.assertEqual(sum(question.maxMarks for question in result.questions), 4)
+        self.assertEqual(plan_chunks(questions_text), [(questions_text, [])])
+        optional_source = f"Answer either question.\nTotal 2 marks\n{questions_text}"
+        self.assertEqual(plan_chunks(optional_source), [(optional_source, [])])
+
     async def test_ocr_garbage_stops_before_drafting(self):
         payload = RubricDraftRequest(pages=[{"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIQ=="}])
         with (
@@ -349,7 +493,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(gemini.await_count, 3)
         initial_parts = gemini.await_args_list[1].args[3]
         correction_parts = gemini.await_args_list[2].args[3]
-        self.assertIn("[Page 1]\nQ1. Define encapsulation.", initial_parts[0]["text"])
+        self.assertIn("[L1] [Page 1]\n[L2] Q1. Define encapsulation.", initial_parts[0]["text"])
         self.assertIn("Provide specific valid alternative answers", correction_parts[0]["text"])
 
     async def test_insufficient_source_does_not_retry_generation(self):
@@ -382,97 +526,6 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError, "after a correction attempt"):
                 await create_rubric_draft(RubricDraftRequest(text="Teacher answer"))
         self.assertEqual(client.post.await_count, 2)
-
-    async def test_read_rubric_source_processes_pages_in_parallel_and_preserves_order(self):
-        import asyncio
-
-        active = 0
-        max_active = 0
-
-        async def fake_vision(_client, _key, _model, parts, thinking_level=None):
-            nonlocal active, max_active
-            self.assertEqual(thinking_level, "MINIMAL")
-            active += 1
-            max_active = max(max_active, active)
-            await asyncio.sleep(0.03)
-            active -= 1
-            # Return page 2 slightly slower if not concurrent; order is enforced by pageNumber
-            idx = len(called_tokens)
-            called_tokens.append(idx)
-            return "gemini-ocr", {"text": f"Page content #{len(called_tokens)}", "unreadable": False}
-
-        called_tokens = []
-        payload = RubricDraftRequest(
-            pages=[
-                {"pageNumber": 2, "base64Data": "c2Nhbm5lZCBwYWdlIDI="},
-                {"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIDE="},
-            ]
-        )
-        with (
-            patch("app.services.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
-            patch("app.services.rubric_draft._resolve_gemini_model", return_value="gemini-test"),
-            patch("app.services.rubric_draft._call_gemini_vision_json", side_effect=fake_vision),
-        ):
-            transcript, model = await read_rubric_source(payload)
-
-        self.assertEqual(model, "gemini-ocr")
-        self.assertGreaterEqual(max_active, 2)
-        self.assertTrue(transcript.startswith("[Page 1]\n"))
-        self.assertIn("\n\n[Page 2]\n", transcript)
-
-    async def test_multi_subpart_question_fans_out_in_parallel_and_merges(self):
-        source = (
-            "Mid-Semester Examination\nTotal: 6 marks\n"
-            "Q1. Encapsulation and abstraction (6 marks)\n"
-            "Q1(a). Define encapsulation and explain access modifiers. (3 marks)\n"
-            "Encapsulation groups an object's data and methods together while private fields restrict direct access "
-            "to internal state and preserve object invariants across the public interface.\n"
-            "Q1(b). Distinguish abstraction from encapsulation with a concrete code example. (3 marks)\n"
-            "Abstraction exposes essential public operations to callers while hiding internal implementation details, "
-            "whereas encapsulation bundles state and behavior into one protected class unit."
-        )
-
-        async def generate(transcript, *_args, **kwargs):
-            sub_lbl = kwargs.get("subpart_label", "")
-            self.assertIn(sub_lbl, {"Q1(a)", "Q1(b)"})
-            data = draft()
-            q = data["questions"][0]
-            q["maxMarks"] = 3
-            sq = q["subquestions"][0]
-            sq["maxMarks"] = 3
-            c = q["criteria"][0]
-            c["maxMarks"] = 3
-            c["allowedPartialCredits"] = [0, 3]
-            c["scoringGuide"] = [
-                {"marks": 0, "description": "Missing answer."},
-                {"marks": 3, "description": "Accurate answer matching source."},
-            ]
-            if sub_lbl == "Q1(a)":
-                self.assertIn("Q1(a)", transcript)
-                self.assertNotIn("Q1(b)", transcript)
-                sq["originalAnswer"] = "Encapsulation groups an object's data and methods together"
-                c["sourceExcerpt"] = "Encapsulation groups an object's data and methods together"
-            else:
-                self.assertIn("Q1(b)", transcript)
-                self.assertNotIn("Q1(a)", transcript)
-                sq["originalAnswer"] = "Abstraction exposes essential public operations to callers"
-                c["sourceExcerpt"] = "Abstraction exposes essential public operations to callers"
-            return RubricCandidate(json.dumps(data), "test-model", "gemini", "test-model")
-
-        with patch("app.services.rubric_agent.generate_rubric_candidate", side_effect=generate) as generator:
-            result = await create_rubric_draft(RubricDraftRequest(text=source))
-
-        self.assertEqual(generator.await_count, 2)
-        self.assertEqual(len(result.questions), 1)
-        merged = result.questions[0]
-        self.assertEqual(merged.number, "Q1")
-        self.assertEqual(merged.maxMarks, 6)
-        self.assertEqual([sq.id for sq in merged.subquestions], ["q1a", "q1b"])
-        self.assertEqual([sq.label for sq in merged.subquestions], ["Q1(a)", "Q1(b)"])
-        self.assertEqual([c.id for c in merged.criteria], ["C1", "C2"])
-        self.assertEqual([c.subquestionId for c in merged.criteria], ["q1a", "q1b"])
-        self.assertIn("Q1(a).", merged.modelAnswerText)
-        self.assertIn("Q1(b).", merged.modelAnswerText)
 
 
 if __name__ == "__main__":
