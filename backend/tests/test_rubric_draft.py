@@ -11,7 +11,7 @@ from app.schemas.auth import SessionUserSchema
 from app.schemas.module2 import RubricDraftRequest
 from app.services.crypto_service import sign_session_jwt
 from app.services.rubric_agent import create_rubric_draft
-from app.services.rubric_draft import RubricCandidate
+from app.services.rubric_draft import RubricCandidate, read_rubric_source
 from app.services.rubric_validation import check_rubric_source, check_source_consistency, parse_rubric_questions
 
 
@@ -382,6 +382,43 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError, "after a correction attempt"):
                 await create_rubric_draft(RubricDraftRequest(text="Teacher answer"))
         self.assertEqual(client.post.await_count, 2)
+
+    async def test_read_rubric_source_processes_pages_in_parallel_and_preserves_order(self):
+        import asyncio
+
+        active = 0
+        max_active = 0
+
+        async def fake_vision(_client, _key, _model, parts, thinking_level=None):
+            nonlocal active, max_active
+            self.assertEqual(thinking_level, "MINIMAL")
+            active += 1
+            max_active = max(max_active, active)
+            await asyncio.sleep(0.03)
+            active -= 1
+            # Return page 2 slightly slower if not concurrent; order is enforced by pageNumber
+            idx = len(called_tokens)
+            called_tokens.append(idx)
+            return "gemini-ocr", {"text": f"Page content #{len(called_tokens)}", "unreadable": False}
+
+        called_tokens = []
+        payload = RubricDraftRequest(
+            pages=[
+                {"pageNumber": 2, "base64Data": "c2Nhbm5lZCBwYWdlIDI="},
+                {"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIDE="},
+            ]
+        )
+        with (
+            patch("app.services.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
+            patch("app.services.rubric_draft._resolve_gemini_model", return_value="gemini-test"),
+            patch("app.services.rubric_draft._call_gemini_vision_json", side_effect=fake_vision),
+        ):
+            transcript, model = await read_rubric_source(payload)
+
+        self.assertEqual(model, "gemini-ocr")
+        self.assertGreaterEqual(max_active, 2)
+        self.assertTrue(transcript.startswith("[Page 1]\n"))
+        self.assertIn("\n\n[Page 2]\n", transcript)
 
 
 if __name__ == "__main__":

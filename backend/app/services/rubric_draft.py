@@ -1,3 +1,4 @@
+import asyncio
 import json
 from dataclasses import dataclass
 from typing import Literal
@@ -96,9 +97,11 @@ async def read_rubric_source(payload: RubricDraftRequest) -> tuple[str, str | No
             try:
                 page_texts = []
                 async with httpx.AsyncClient(timeout=120.0) as client:
-                    for page in sorted(payload.pages, key=lambda item: item.pageNumber):
+                    sorted_pages = sorted(payload.pages, key=lambda item: item.pageNumber)
+
+                    async def _ocr_page(page):
                         mime, encoded = _enhance_image_b64_for_ocr(page.mimeType, page.base64Data)
-                        ocr_model, parsed = await _call_gemini_vision_json(
+                        used_model, parsed = await _call_gemini_vision_json(
                             client,
                             gemini_key,
                             _resolve_gemini_model(),
@@ -111,8 +114,14 @@ async def read_rubric_source(payload: RubricDraftRequest) -> tuple[str, str | No
                         if parsed.get("unreadable") is True:
                             raise InsufficientRubricSource(f"Page {page.pageNumber}: {UNREADABLE_SCAN}")
                         page_text = parsed.get("text")
-                        if isinstance(page_text, str) and page_text.strip():
-                            page_texts.append(f"[Page {page.pageNumber}]\n{page_text.strip()}")
+                        formatted = f"[Page {page.pageNumber}]\n{page_text.strip()}" if isinstance(page_text, str) and page_text.strip() else None
+                        return used_model, formatted
+
+                    ocr_results = await asyncio.gather(*(_ocr_page(page) for page in sorted_pages))
+                    for used_model, formatted in ocr_results:
+                        ocr_model = used_model
+                        if formatted:
+                            page_texts.append(formatted)
                 if page_texts:
                     transcript = "\n\n".join(page_texts)
                 elif transcript:

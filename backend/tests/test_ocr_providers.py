@@ -367,7 +367,7 @@ class OcrProviderArchitectureTests(unittest.IsolatedAsyncioTestCase):
             [ScriptPageImagePayload(pageNumber=1, base64Data=b64)],
             provider=page_mock,
         )
-        self.assertEqual(page_mock.received_thinking_level, "low")
+        self.assertEqual(page_mock.received_thinking_level, "minimal")
 
         called_models: list[str] = []
         captured_bodies: list[dict] = []

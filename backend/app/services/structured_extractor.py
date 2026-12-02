@@ -120,12 +120,12 @@ def _enhance_image_b64_for_ocr(mime_type: str, base64_data: str) -> tuple[str, s
     try:
         raw_bytes = base64.b64decode(base64_data)
         pil_img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
-        if max(pil_img.size) > 1800:
-            pil_img.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+        if max(pil_img.size) > 1400:
+            pil_img.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
         pil_img = ImageOps.autocontrast(pil_img, cutoff=1)
         pil_img = ImageEnhance.Sharpness(pil_img).enhance(1.25)
         out = io.BytesIO()
-        pil_img.save(out, format="JPEG", quality=88, optimize=True)
+        pil_img.save(out, format="JPEG", quality=82)
         return "image/jpeg", base64.b64encode(out.getvalue()).decode("ascii")
     except Exception:
         return mime_type or "image/jpeg", base64_data
@@ -377,7 +377,7 @@ async def extract_structured_from_pages(
             client,
             FULL_PAGE_SEGMENT_OCR_PROMPT,
             images,
-            thinking_level="low",
+            thinking_level="minimal",
         )
 
     active_model = extraction.model_used

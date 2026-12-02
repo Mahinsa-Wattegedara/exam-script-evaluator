@@ -25,7 +25,7 @@ from app.services.rubric_validation import (
 
 
 MAX_ATTEMPTS = 2
-CHUNK_THRESHOLD = 12_000
+CHUNK_THRESHOLD = 800
 MAX_CHUNKS = 4
 
 
