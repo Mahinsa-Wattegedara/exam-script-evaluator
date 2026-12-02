@@ -508,10 +508,13 @@ class FeedbackFactoryTests(unittest.TestCase):
     def test_factory_is_synchronous_and_has_required_typed_mode(self):
         self.assertFalse(inspect.iscoroutinefunction(create_feedback_generator))
         signature = inspect.signature(create_feedback_generator)
-        self.assertEqual(list(signature.parameters), ["mode"])
+        self.assertEqual(list(signature.parameters), ["mode", "llm_client"])
         self.assertIs(signature.parameters["mode"].default, inspect.Parameter.empty)
         self.assertEqual(signature.parameters["mode"].annotation, str)
+        self.assertIs(signature.parameters["llm_client"].kind, inspect.Parameter.KEYWORD_ONLY)
+        self.assertIsNone(signature.parameters["llm_client"].default)
         self.assertIs(signature.return_annotation, FeedbackGenerator)
+        self.assertIsInstance(create_feedback_generator("template"), TemplateFeedbackGenerator)
 
     def test_template_selection_does_not_call_generate(self):
         with patch.object(
@@ -524,25 +527,78 @@ class FeedbackFactoryTests(unittest.TestCase):
         self.assertIsInstance(generator, TemplateFeedbackGenerator)
         generate.assert_not_called()
 
-    def test_llm_mode_is_explicitly_unavailable(self):
-        with self.assertRaises(NotImplementedError) as raised:
+    def test_llm_mode_requires_valid_injected_client(self):
+        with self.assertRaisesRegex(
+            ValueError, r"^LLM mode requires an injected FeedbackLLMClient\.$"
+        ):
             create_feedback_generator("llm")
-        self.assertEqual(
-            str(raised.exception),
-            "LLM feedback generation is not implemented yet.",
-        )
+        with self.assertRaisesRegex(
+            ValueError, r"^Expected a FeedbackLLMClient instance\.$"
+        ):
+            create_feedback_generator("llm", llm_client=object())
 
-    def test_llm_mode_does_not_construct_template_or_provider(self):
-        with patch(
-            "app.services.feedback.factory.TemplateFeedbackGenerator"
-        ) as template_constructor:
-            with self.assertRaises(NotImplementedError):
-                create_feedback_generator("llm")
-        template_constructor.assert_not_called()
+    def test_llm_mode_constructs_strategy_without_invoking_client(self):
+        import asyncio
+
+        from app.services.feedback.llm import LLMFeedbackGenerator
+        from app.services.feedback.llm_client import FeedbackLLMClient
+
+        feedback_text = (
+            "Your explanation of objects and classes addresses the first criterion. "
+            "Develop your encapsulation explanation with an example of controlled access to data. "
+            "Inheritance has not been addressed. For practice, write a short example using "
+            "a parent class and a subclass and compare it with the rubric."
+        )
+        criterion_ids = ["C1", "C2", "C3"]
+
+        class FakeClient(FeedbackLLMClient):
+            async def generate(self, system_instructions, data, *, response_json_schema=None):
+                return json.dumps({
+                    "feedback_text": feedback_text,
+                    "criterion_ids": criterion_ids,
+                    "evidence_span_ids": [],
+                })
+
+        client = FakeClient()
+        request = make_synthetic_request()
+        self.assertEqual(
+            [
+                (row.criterion_id, row.description, row.status, row.awarded_marks, row.max_marks)
+                for row in request.criteria
+            ],
+            [
+                ("C1", "Objects and classes", CriterionStatus.COVERED, Decimal("2"), Decimal("2")),
+                ("C2", "Encapsulation", CriterionStatus.PARTIAL, Decimal("0.5"), Decimal("3")),
+                ("C3", "Inheritance", CriterionStatus.MISSING, Decimal("0"), Decimal("5")),
+            ],
+        )
+        eligibility = evaluate_feedback_input_eligibility(request, **make_eligibility_kwargs())
+        self.assertTrue(eligibility.eligible, eligibility.message)
+        self.assertTrue(eligibility.synthetic_only)
+        self.assertFalse(eligibility.real_publication_allowed)
 
         module_names_before = set(sys.modules)
-        with self.assertRaises(NotImplementedError):
-            create_feedback_generator("llm")
+        with patch(
+            "app.services.feedback.factory.TemplateFeedbackGenerator"
+        ) as template_constructor, patch.object(
+            client, "generate", wraps=client.generate
+        ) as generate:
+            first = create_feedback_generator("llm", llm_client=client)
+            second = create_feedback_generator("llm", llm_client=client)
+            self.assertIsInstance(first, LLMFeedbackGenerator)
+            self.assertIsInstance(first, FeedbackGenerator)
+            self.assertIsNot(first, second)
+            generate.assert_not_called()
+
+            draft = asyncio.run(first.generate(request))
+
+            generate.assert_awaited_once()
+            template_constructor.assert_not_called()
+        self.assertIs(draft.generated_by, GenerationSource.LLM_API)
+        self.assertEqual(draft.feedback_text, feedback_text)
+        self.assertEqual(draft.criterion_ids, criterion_ids)
+        self.assertEqual(draft.evidence_span_ids, [])
+        self.assertEqual(draft.input_fingerprint, compute_feedback_input_fingerprint(request))
         newly_imported = set(sys.modules) - module_names_before
         self.assertFalse(
             any(
