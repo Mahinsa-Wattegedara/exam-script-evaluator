@@ -1,5 +1,6 @@
 """Offline ASGI tests for the Module 4 feedback-generation route."""
 
+import asyncio
 from contextlib import asynccontextmanager
 from decimal import Decimal
 import json
@@ -13,10 +14,12 @@ from fastapi import FastAPI, HTTPException
 
 from app.routes.feedback import router
 from app.schemas.auth import SessionUserSchema
-from app.schemas.feedback import AnswerEvidenceStatus, InputProvenance, compute_feedback_input_fingerprint
+from app.schemas.feedback import AnswerEvidenceStatus, FeedbackDraft, InputProvenance, compute_feedback_input_fingerprint
 from app.services.feedback import api_dependencies as api
 from app.services.feedback.llm_client import FeedbackLLMRequestError, GEMINI_BASE_URL
 from app.services.feedback.service import FeedbackService
+from app.services.feedback.template import TemplateFeedbackGenerator
+from app.services.feedback.validation import compute_original_feedback_content_fingerprint
 import test_feedback_generators as fixtures
 import test_feedback_llm as llm_fixtures
 import test_feedback_validation as validation_fixtures
@@ -39,9 +42,12 @@ class OfflineSources:
             status=fixture.answer_evidence_status, text=fixture.approved_transcript, evidence_spans=fixture.evidence_spans,
         )
         self.calls = []
+        self.scope_error = None
 
     async def resolve_answer_scope(self, **lookup):
         self.calls.append(("scope", lookup))
+        if self.scope_error is not None:
+            raise self.scope_error
         return self.scope
 
     async def read_approved_transcript(self, source):
@@ -51,6 +57,20 @@ class OfflineSources:
     async def read_synthetic_fixture(self, source):
         self.calls.append(("fixture", source))
         return self.fixture
+
+
+class PausingProvider(llm_fixtures.FakeClient):
+    def __init__(self, reply):
+        super().__init__(reply)
+        self.started = asyncio.Event()
+        self.resume = asyncio.Event()
+        self.invocations = 0
+
+    async def generate(self, *args, **kwargs):
+        self.invocations += 1
+        self.started.set()
+        await self.resume.wait()
+        return await super().generate(*args, **kwargs)
 
 
 def request_body(request):
@@ -84,6 +104,7 @@ class FeedbackAPITests(unittest.IsolatedAsyncioTestCase):
         self.repo_requests = []
         self.repo_opens = 0
         self.service_opens = 0
+        self.service_invocations = []
         self.owner = True
         self.question_exists = True
         self.rubric_error = None
@@ -126,7 +147,9 @@ class FeedbackAPITests(unittest.IsolatedAsyncioTestCase):
         if table == "rubrics":
             self.assertEqual(params["question_id"], "eq.offline-question-row")
             self.assertEqual(params["approval_status"], "eq.APPROVED")
-            self.assertEqual(params["version"], f"eq.{self.payload['rubric_version']}")
+            self.assertEqual(params["order"], "version.desc")
+            self.assertEqual(params["limit"], "1")
+            self.assertNotIn("version", params)
             if self.rubric_error:
                 return httpx.Response(self.rubric_error, json={"message": "private upstream error"})
             r = self.rubric
@@ -145,14 +168,14 @@ class FeedbackAPITests(unittest.IsolatedAsyncioTestCase):
     @asynccontextmanager
     async def open_service(self):
         self.service_opens += 1
-        if self.fake_provider is None:
-            yield FeedbackService()
-        else:
-            yield FeedbackService(mode="llm", llm_client=self.fake_provider)
+        service = FeedbackService() if self.fake_provider is None else FeedbackService(mode="llm", llm_client=self.fake_provider)
+        with patch.object(service, "generate", wraps=service.generate) as invoke:
+            self.service_invocations.append(invoke)
+            yield service
 
-    async def post(self, *, body=None, headers=AUTH):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://offline.test",
-                                     trust_env=False) as client:
+    async def post(self, *, body=None, headers=AUTH, raise_app_exceptions=True):
+        transport = httpx.ASGITransport(app=self.app, raise_app_exceptions=raise_app_exceptions)
+        async with httpx.AsyncClient(transport=transport, base_url="http://offline.test", trust_env=False) as client:
             return await client.post(ENDPOINT, json=self.payload if body is None else body, headers=headers)
 
     def assert_blocked(self, response, status, *, message=None):
@@ -231,7 +254,7 @@ class FeedbackAPITests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stale_rubric_and_scope_versions_do_not_reach_generation(self):
         body = self.payload | {"rubric_version": self.payload["rubric_version"] + 1}
-        # The exact-version lookup in the mock returns a mismatched row to exercise the defensive check.
+        # The latest approved version must still match the caller's exact version.
         self.payload = body
         self.assert_blocked(await self.post(), 409, message="The requested rubric version is stale.")
         self.assertEqual(self.sources.calls, [])
@@ -293,8 +316,13 @@ class FeedbackAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         result = response.json()
         self.assertEqual(result["status"], "validated_candidate")
+        self.assertEqual(result["requested_mode"], "template")
         self.assertEqual(result["returned_source"], "template")
         self.assertEqual(result["draft"]["generated_by"], "template")
+        self.assertEqual(result["original_content_fingerprint"], compute_original_feedback_content_fingerprint(
+            FeedbackDraft.model_validate(result["draft"]),
+        ))
+        self.assertEqual(self.repo_opens, 2)
         self.assertEqual(result["input_fingerprint"], self.payload["input_fingerprint"])
         self.assertEqual(result["draft"]["input_fingerprint"], self.payload["input_fingerprint"])
         self.assertEqual(Decimal(result["trusted_mark_summary"]["total_awarded"]), Decimal("2.5"))
@@ -329,8 +357,10 @@ class FeedbackAPITests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, 200, response.text)
                 result = response.json()
                 self.assertEqual(result["status"], outcome)
+                self.assertEqual(result["requested_mode"], "llm")
                 self.assertEqual(result["returned_source"], source)
                 self.assertEqual(result["fallback_attempted"], fallback)
+                self.assertEqual(result["original_content_fingerprint"] is not None, fallback)
                 self.assertEqual(result["draft"] is not None, fallback)
                 self.assertEqual(len(self.fake_provider.calls), 1)
                 self.assertTrue(result["requires_teacher_review"])
@@ -390,3 +420,247 @@ class FeedbackAPITests(unittest.IsolatedAsyncioTestCase):
         self.app.dependency_overrides[api.get_feedback_service] = lambda: cancel_authority
         self.assert_blocked(await self.post(), 409)
         calls.assert_awaited_once()
+
+    def assert_no_usable_output(self, response, status):
+        self.assertEqual(response.status_code, status, response.text)
+        payload = response.json()
+        for key in ("draft", "trusted_mark_summary", "input_fingerprint", "original_content_fingerprint"):
+            self.assertNotIn(key, payload)
+
+    async def post_during_source_change(self, change, reply=llm_fixtures.FINAL):
+        self.fake_provider = PausingProvider(reply)
+        prior_calls = sum(call.await_count for call in self.service_invocations)
+        prior_reads = self.repo_opens
+        task = asyncio.create_task(self.post())
+        try:
+            await asyncio.wait_for(self.fake_provider.started.wait(), timeout=5)
+            self.assertEqual(self.repo_opens - prior_reads, 1)
+            change()
+            self.fake_provider.resume.set()
+            response = await asyncio.wait_for(task, timeout=5)
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(sum(call.await_count for call in self.service_invocations) - prior_calls, 1)
+        self.assertEqual(self.fake_provider.invocations, 1)
+        self.assertEqual(len(self.fake_provider.calls), 1)
+        self.assertEqual(self.repo_opens - prior_reads, 2)
+        return response
+
+    async def test_freshness_A_unchanged_sources_allow_initial_and_fallback_drafts(self):
+        for reply, status, source, used_fallback in (
+            (llm_fixtures.FINAL, "validated_candidate", "llm_api", False),
+            (FeedbackLLMRequestError(503), "validated_fallback", "template", True),
+        ):
+            with self.subTest(source=source):
+                self.sources.calls.clear()
+                response = await self.post_during_source_change(lambda: None, reply)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual([phase for phase, _ in self.sources.calls], ["scope", "fixture", "transcript"] * 2)
+                result = response.json()
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["requested_mode"], "llm")
+                self.assertEqual(result["returned_source"], source)
+                self.assertEqual(result["fallback_attempted"], used_fallback)
+                self.assertEqual(result["input_fingerprint"], self.payload["input_fingerprint"])
+                self.assertEqual(result["original_content_fingerprint"], compute_original_feedback_content_fingerprint(
+                    FeedbackDraft.model_validate(result["draft"]),
+                ))
+                self.assertTrue(result["requires_teacher_review"])
+                self.assertFalse(result["real_publication_allowed"])
+
+    async def test_freshness_B_transcript_version_text_and_evidence_changes_are_stale(self):
+        transcript = self.sources.transcript
+        span, *other_spans = transcript.evidence_spans
+        for change in ("version", "text", "evidence text", "removed evidence"):
+            with self.subTest(change=change):
+                self.install_fixture()
+
+                def update():
+                    if change == "version":
+                        self.sources.scope = self.sources.scope.model_copy(update={
+                            "transcript_version": transcript.transcript_version + 1,
+                        })
+                    else:
+                        revisions = {
+                            "text": {"text": "A different current synthetic transcript."},
+                            "evidence text": {"evidence_spans": (span.model_copy(update={"text": "Changed evidence."}), *other_spans)},
+                            "removed evidence": {"evidence_spans": tuple(other_spans)},
+                        }
+                        self.sources.transcript = transcript.model_copy(update=revisions[change])
+
+                self.assert_no_usable_output(await self.post_during_source_change(update), 409)
+
+    async def test_freshness_C_current_rubric_change_discards_even_valid_fallback(self):
+        for revision in ("new version", "same version changed contents"):
+            with self.subTest(revision=revision):
+                self.install_fixture()
+
+                def update():
+                    if revision == "new version":
+                        self.rubric = self.rubric.model_copy(update={"version": self.rubric.version + 1})
+                    else:
+                        self.rubric = self.rubric.model_copy(update={
+                            "question": self.rubric.question.model_copy(update={"prompt": "Changed approved rubric prompt."}),
+                        })
+
+                response = await self.post_during_source_change(update, FeedbackLLMRequestError(503))
+                self.assert_no_usable_output(response, 409)
+                self.assertNotIn("version", self.repo_requests[-1].url.params)
+
+    async def test_freshness_D_assessment_access_revoked_while_generation_waits(self):
+        self.assert_no_usable_output(await self.post_during_source_change(
+            lambda: setattr(self, "owner", False),
+        ), 404)
+        self.assertEqual(self.repo_requests[-1].url.path, "/rest/v1/assessments")
+        self.assertEqual([phase for phase, _ in self.sources.calls], ["scope", "fixture", "transcript"])
+
+    async def test_freshness_E_changed_answer_or_script_association_is_inaccessible(self):
+        for key in ("question_id", "answer_id", "script_code"):
+            with self.subTest(changed=key):
+                self.install_fixture()
+
+                def update():
+                    self.sources.scope = self.sources.scope.model_copy(update={key: "different-association"})
+
+                self.assert_no_usable_output(await self.post_during_source_change(update), 404)
+
+    async def test_freshness_F_changed_marking_fixture_rejects_existing_candidate(self):
+        def update():
+            fixture = self.sources.fixture
+            a, b, c = fixture.criteria
+            self.sources.fixture = fixture.model_copy(update={
+                "criteria": [a, b.model_copy(update={"awarded_marks": Decimal("1")}), c],
+            })
+
+        self.assert_no_usable_output(await self.post_during_source_change(update), 409)
+
+    async def test_freshness_G_missing_or_unavailable_current_sources_are_safe(self):
+        for missing in ("scope dependency", "fixture", "transcript"):
+            with self.subTest(missing=missing):
+                self.install_fixture()
+
+                def update():
+                    if missing == "scope dependency":
+                        self.sources.scope_error = HTTPException(503, "RAW-PRIVATE-TEMPORARY-FAILURE")
+                    else:
+                        setattr(self.sources, missing, None)
+
+                status = 409 if missing == "transcript" else 503
+                response = await self.post_during_source_change(update)
+                self.assert_no_usable_output(response, status)
+                self.assertNotIn("RAW-PRIVATE", response.text)
+
+    async def test_freshness_H_cancellation_propagates_and_closes_owned_provider_client(self):
+        del self.app.dependency_overrides[api.get_feedback_service]
+        reached = asyncio.Event()
+        provider_cancelled = asyncio.Event()
+        hold = asyncio.Event()
+        clients = []
+        requests = []
+
+        async def transport(request):
+            requests.append(request)
+            reached.set()
+            try:
+                await hold.wait()
+            except asyncio.CancelledError:
+                provider_cancelled.set()
+                raise
+            raise AssertionError("The paused provider should be cancelled")
+
+        def make_client(*, trust_env):
+            self.assertFalse(trust_env)
+            client = httpx.AsyncClient(transport=httpx.MockTransport(transport), trust_env=trust_env)
+            clients.append(client)
+            return client
+
+        server_settings = {"FEEDBACK_MODE": "llm", "FEEDBACK_LLM_API_KEY": "offline-provider-key"}
+        generate = FeedbackService.generate
+        with patch.object(api, "os", SimpleNamespace(environ=server_settings)), \
+             patch.object(api, "httpx", SimpleNamespace(AsyncClient=make_client, HTTPError=httpx.HTTPError)), \
+             patch.object(FeedbackService, "generate", autospec=True, side_effect=generate) as invocation, \
+             patch.object(TemplateFeedbackGenerator, "generate", side_effect=AssertionError("Unexpected fallback")):
+            task = asyncio.create_task(self.post())
+            try:
+                await asyncio.wait_for(reached.wait(), timeout=5)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            finally:
+                if not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+            invocation.assert_awaited_once()
+        self.assertTrue(provider_cancelled.is_set())
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(len(clients), 1)
+        self.assertTrue(clients[0].is_closed)
+        self.assertEqual(self.repo_opens, 1)
+        self.assertEqual([phase for phase, _ in self.sources.calls], ["scope", "fixture", "transcript"])
+
+    async def post_raw_mark(self, token):
+        body = json.dumps(self.payload, separators=(",", ":"))
+        literal = '"awarded_marks":"0.5"'
+        self.assertEqual(body.count(literal), 1)
+        body = body.replace(literal, f'"awarded_marks":{token}', 1)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://offline.test",
+                                     trust_env=False) as client:
+            return await client.post(ENDPOINT, content=body, headers=AUTH | {"Content-Type": "application/json"})
+
+    async def test_raw_http_numeric_and_unsupported_mark_representations_are_rejected(self):
+        for token in (
+            "0.50000000000000001", "0.5", "2", "true", "null", '"NaN"', '"Infinity"', '"1e100000"',
+            '"-0.5"', '"+0.5"', '" 0.5"', '"0.5 "', '"0.5\\n"', '"0.5\\t"', '".5"', '"0."', '"00.5"',
+            json.dumps("1" * 120),
+        ):
+            with self.subTest(json_token=token):
+                response = await self.post_raw_mark(token)
+                self.assert_blocked(response, 422, message="Invalid feedback generation request.")
+        self.assertEqual(self.repo_opens, 0)
+        self.assertEqual(self.service_invocations, [])
+
+    async def test_raw_http_excess_decimal_precision_is_not_rounded_into_approved_credit(self):
+        rejected = await self.post_raw_mark('"0.50000000000000001"')
+        self.assert_blocked(rejected, 422, message="The marking decisions or evidence references are invalid.")
+        self.assertEqual(self.service_invocations, [])
+        accepted = await self.post_raw_mark('"0.5"')
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertEqual(len(self.service_invocations), 1)
+        invoke = self.service_invocations[0]
+        invoke.assert_awaited_once()
+        values = [criterion.awarded_marks for criterion in invoke.await_args.args[0].criteria]
+        self.assertEqual(values, [Decimal("2"), Decimal("0.5"), Decimal("0")])
+        self.assertTrue(all(isinstance(value, Decimal) for value in values))
+        result = accepted.json()
+        self.assertEqual(result["input_fingerprint"], self.payload["input_fingerprint"])
+        self.assertEqual([Decimal(row["awarded_marks"]) for row in result["trusted_mark_summary"]["criteria"]], values)
+
+    async def test_openapi_decimal_string_and_public_field_limits(self):
+        components = self.app.openapi()["components"]["schemas"]
+        mark = components["FeedbackMarkSelection"]["properties"]["awarded_marks"]
+        self.assertEqual(mark["type"], "string")
+        self.assertEqual(mark["maxLength"], 32)
+        self.assertIn("pattern", mark)
+        sample = self.payload["criteria"][0]
+        cases = (
+            {"assessment_id": "a" * 101},
+            {"criteria": [dict(sample, criterion_id="x" * 257)]},
+            {"criteria": [dict(sample, evidence_span_ids=["x" * 257])]},
+            {"criteria": [dict(sample, evidence_span_ids=[f"id-{i}" for i in range(257)])]},
+            {"criteria": [dict(sample, criterion_id=f"criterion-{i}") for i in range(257)]},
+        )
+        for update in cases:
+            with self.subTest(fields=tuple(update)):
+                self.assert_blocked(await self.post(body=self.payload | update), 422)
+        self.assertEqual(self.repo_opens, 0)
+
+    async def test_unexpected_trusted_source_bug_is_visible_to_asgi_but_not_client(self):
+        self.sources.scope_error = RuntimeError("RAW-PRIVATE-PROGRAMMING-ERROR")
+        with self.assertRaisesRegex(RuntimeError, "RAW-PRIVATE-PROGRAMMING-ERROR"):
+            await self.post()
+        response = await self.post(raise_app_exceptions=False)
+        self.assertEqual(response.status_code, 500)
+        self.assertNotIn("RAW-PRIVATE", response.text)
+        self.assertEqual(self.service_opens, 0)

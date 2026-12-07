@@ -5,22 +5,33 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.schemas.feedback import CriterionStatus, FeedbackDraft, GenerationSource, NonNegativeMark
+from app.schemas.feedback import CriterionStatus, FeedbackDraft, GenerationSource
 from app.services.feedback.service import FeedbackServiceFailureReason, FeedbackServiceStatus
 
 
 ResourceId = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")]
 Version = Annotated[int, Field(strict=True, ge=1)]
 Fingerprint = Annotated[str, Field(strict=True, pattern=r"^[0-9a-f]{64}$")]
+SelectionId = Annotated[str, Field(strict=True, min_length=1, max_length=256)]
+AwardedMarkText = Annotated[
+    str,
+    Field(
+        strict=True,
+        max_length=32,
+        pattern=r"^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$",
+        description="Nonnegative fixed-point decimal string, up to 32 characters. No signs or exponents.",
+        examples=["0", "0.5", "2"],
+    ),
+]
 
 
 class FeedbackMarkSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    criterion_id: str = Field(strict=True, min_length=1)
+    criterion_id: SelectionId
     status: CriterionStatus
-    awarded_marks: NonNegativeMark
-    evidence_span_ids: list[Annotated[str, Field(strict=True, min_length=1)]] = Field(default_factory=list)
+    awarded_marks: AwardedMarkText
+    evidence_span_ids: list[SelectionId] = Field(default_factory=list, max_length=256)
 
     @model_validator(mode="after")
     def exact_references(self):
@@ -43,7 +54,7 @@ class FeedbackGenerationRequest(BaseModel):
     rubric_id: ResourceId
     rubric_version: Version
     transcript_version: Version
-    criteria: list[FeedbackMarkSelection] = Field(min_length=1)
+    criteria: list[FeedbackMarkSelection] = Field(min_length=1, max_length=256)
     input_fingerprint: Fingerprint | None = None
 
     @model_validator(mode="after")
@@ -72,10 +83,12 @@ class FeedbackMarkSummary(BaseModel):
 
 class FeedbackGenerationResponse(BaseModel):
     status: FeedbackServiceStatus
+    requested_mode: Literal["template", "llm"]
     returned_source: GenerationSource | None = None
     draft: FeedbackDraft | None = None
     trusted_mark_summary: FeedbackMarkSummary | None = None
     input_fingerprint: Fingerprint | None = None
+    original_content_fingerprint: Fingerprint | None = None
     failure_reason: FeedbackServiceFailureReason | None = None
     fallback_attempted: bool
     message: str

@@ -1,11 +1,11 @@
 """Trusted dependencies for the synthetic-only feedback generation endpoint."""
 
 import os
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Annotated, Protocol
+from typing import Annotated, Protocol, TypeVar
 
 import httpx
 from fastapi import Depends, HTTPException
@@ -23,8 +23,8 @@ from app.schemas.feedback import (
     FeedbackRequest,
     InputProvenance,
     _validated_feedback_request_snapshot,
+    compute_feedback_input_fingerprint,
     evaluate_feedback_input_eligibility,
-    feedback_input_matches_fingerprint,
     validate_feedback_request_source_binding,
 )
 from app.schemas.feedback_api import FeedbackGenerationRequest, ResourceId, Version
@@ -63,8 +63,11 @@ class ApprovedFeedbackTranscript(BaseModel):
 class TrustedFeedbackSources(Protocol):
     """Integration seam for ownership-scoped data absent from the current backend.
 
-    Resolve answers from server records, obtain current approved evidence, and
-    identify synthetic fixtures from an independent, server-controlled registry.
+    Each call must resolve current facts independently of the request and any
+    earlier read. Answer scope must use current server associations and versions.
+    A transcript read must attest to the currently approved evidence, even when
+    given a version in the lookup. A fixture read must check present authorization
+    and current marking decisions in the independently controlled registry.
     """
 
     async def resolve_answer_scope(
@@ -83,7 +86,7 @@ def get_feedback_sources() -> TrustedFeedbackSources | None:
 
 class ApprovedRubricReader(Protocol):
     async def read(
-        self, assessment_id: str, question_id: str, username: str, *, version: int,
+        self, assessment_id: str, question_id: str, username: str, *, latest: bool,
     ) -> list[ApprovedRubricResponse]: ...
 
 
@@ -137,6 +140,23 @@ class PreparedFeedback:
     expected_source: ExpectedFeedbackSource
     expected_approved_rubric: ApprovedRubricResponse
     controlled_synthetic_fixture: FeedbackRequest
+    input_fingerprint: str
+
+
+_Source = TypeVar("_Source")
+
+
+async def _read_current_source(lookup: Awaitable[_Source]) -> _Source:
+    try:
+        return await lookup
+    except HTTPException as error:
+        if error.status_code in (401, 403, 404):
+            raise HTTPException(404, "Answer not found in the authorized scope.") from None
+        if error.status_code == 409:
+            raise HTTPException(409, "The requested feedback source versions are stale.") from None
+        raise HTTPException(503, "Trusted feedback sources are unavailable.") from None
+    except (httpx.HTTPError, TimeoutError, ValidationError):
+        raise HTTPException(503, "Trusted feedback sources are unavailable.") from None
 
 
 async def _read_owned_rubric(
@@ -144,9 +164,9 @@ async def _read_owned_rubric(
 ) -> ApprovedRubricResponse:
     try:
         async with repositories() as repo:
-            # This existing read performs strict active-teacher, assessment ownership,
-            # and question checks before retrieving the exact APPROVED version.
-            rows = await repo.read(data.assessment_id, data.question_id, teacher.username, version=data.rubric_version)
+            # The same owned-question read finds the latest APPROVED version.
+            # A historical exact-version result alone cannot establish freshness.
+            rows = await repo.read(data.assessment_id, data.question_id, teacher.username, latest=True)
     except HTTPException as error:
         if error.status_code == 404:
             raise HTTPException(404, "Assessment, question or approved rubric not found.") from None
@@ -155,12 +175,15 @@ async def _read_owned_rubric(
         if error.status_code == 409:
             raise HTTPException(409, "The approved rubric snapshot is unavailable or stale.") from None
         raise HTTPException(503, "Approved rubric retrieval is unavailable.") from None
-    except (ValueError, KeyError, TypeError, httpx.HTTPError):
+    except (ValueError, KeyError, httpx.HTTPError, TimeoutError):
         raise HTTPException(503, "Approved rubric retrieval is unavailable.") from None
 
     if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], ApprovedRubricResponse):
         raise HTTPException(503, "A single approved rubric snapshot is required.")
-    rubric = rows[0]
+    try:
+        rubric = ApprovedRubricResponse.model_validate(rows[0].model_dump())
+    except ValidationError:
+        raise HTTPException(503, "Approved rubric retrieval is unavailable.") from None
     if (rubric.assessmentId, rubric.questionId) != (data.assessment_id, data.question_id):
         raise HTTPException(404, "Assessment, question or approved rubric not found.")
     if (rubric.rubricId, rubric.version) != (data.rubric_id, data.rubric_version):
@@ -186,7 +209,7 @@ def _build_request(
             "description": criterion.description,
             "max_marks": Decimal(str(criterion.maxMarks)),
             "allowed_partial_marks": [Decimal(str(mark)) for mark in criterion.allowedPartialCredits],
-            "awarded_marks": selected[criterion_id].awarded_marks,
+            "awarded_marks": Decimal(selected[criterion_id].awarded_marks),
             "status": selected[criterion_id].status,
             "evidence_span_ids": selected[criterion_id].evidence_span_ids,
         }
@@ -211,6 +234,8 @@ async def prepare_feedback(
     teacher: SessionUserSchema,
     sources: TrustedFeedbackSources | None,
     repositories: RubricRepositoryFactory,
+    *,
+    refresh_of: PreparedFeedback | None = None,
 ) -> PreparedFeedback:
     if teacher.role != "TEACHER" or not teacher.username or teacher.username != teacher.username.strip():
         raise HTTPException(403, "A verified teacher is required.")
@@ -218,10 +243,12 @@ async def prepare_feedback(
         raise HTTPException(503, "Trusted feedback sources are unavailable.")
 
     rubric = await _read_owned_rubric(data, teacher, repositories)
-    source = await sources.resolve_answer_scope(
+    if refresh_of is not None and rubric != refresh_of.expected_approved_rubric:
+        raise HTTPException(409, "The approved rubric changed during generation.")
+    source = await _read_current_source(sources.resolve_answer_scope(
         assessment_id=data.assessment_id, question_id=data.question_id, answer_id=data.answer_id,
         teacher_username=teacher.username,
-    )
+    ))
     if source is None:
         raise HTTPException(404, "Answer not found in the authorized scope.")
     if not isinstance(source, ExpectedFeedbackSource):
@@ -240,7 +267,7 @@ async def prepare_feedback(
     ):
         raise HTTPException(409, "The requested feedback source versions are stale.")
 
-    fixture = await sources.read_synthetic_fixture(source)
+    fixture = await _read_current_source(sources.read_synthetic_fixture(source))
     if fixture is None:
         raise HTTPException(503, "A controlled synthetic fixture is unavailable.")
     try:
@@ -254,7 +281,7 @@ async def prepare_feedback(
     except ValueError:
         raise HTTPException(403, "Feedback generation is restricted to controlled synthetic input.") from None
 
-    transcript = await sources.read_approved_transcript(source)
+    transcript = await _read_current_source(sources.read_approved_transcript(source))
     if transcript is None:
         raise HTTPException(409, "Approved answer evidence is unavailable.")
     if not isinstance(transcript, ApprovedFeedbackTranscript):
@@ -266,7 +293,19 @@ async def prepare_feedback(
     if transcript.status not in (AnswerEvidenceStatus.APPROVED_TRANSCRIPT, AnswerEvidenceStatus.CONFIRMED_BLANK):
         raise HTTPException(409, "Approved answer evidence is unavailable.")
 
-    request = _build_request(data, rubric, source, transcript, fixture)
+    try:
+        request = _build_request(data, rubric, source, transcript, fixture)
+    except HTTPException as error:
+        if refresh_of is not None and error.status_code == 422:
+            raise HTTPException(409, "The feedback snapshot changed during generation.") from None
+        raise
+    try:
+        fingerprint = compute_feedback_input_fingerprint(request)
+    except ValueError:
+        raise HTTPException(409, "The feedback snapshot could not be verified.") from None
+    if refresh_of is not None and fingerprint != refresh_of.input_fingerprint:
+        raise HTTPException(409, "The feedback snapshot changed during generation.")
+
     # The authenticated teacher and exact owned-rubric read establish these facts.
     access = FeedbackEligibilityAccessContext(
         authenticated=True, role=teacher.role, principal_id=teacher.username,
@@ -278,8 +317,10 @@ async def prepare_feedback(
     )
     if not eligibility.eligible or not eligibility.synthetic_only or eligibility.real_publication_allowed:
         if eligibility.status is FeedbackEligibilityStatus.BLOCKED_SYNTHETIC_FIXTURE:
+            if refresh_of is not None:
+                raise HTTPException(409, "The controlled synthetic fixture changed during generation.")
             raise HTTPException(403, "Feedback generation is restricted to controlled synthetic input.")
         raise HTTPException(409, "The feedback snapshot could not be verified.")
-    if data.input_fingerprint is not None and not feedback_input_matches_fingerprint(request, data.input_fingerprint):
+    if data.input_fingerprint is not None and data.input_fingerprint != fingerprint:
         raise HTTPException(409, "The feedback input fingerprint is stale.")
-    return PreparedFeedback(request, access, source, rubric, fixture)
+    return PreparedFeedback(request, access, source, rubric, fixture, fingerprint)
