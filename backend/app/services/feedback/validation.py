@@ -6,11 +6,13 @@ lexical screening cannot verify educational or semantic correctness.
 """
 
 from collections.abc import Iterable
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from decimal import Decimal
 from enum import Enum
+import hashlib
 import hmac
+import json
 import re
 
 from pydantic import ValidationError
@@ -72,6 +74,10 @@ class FeedbackValidationIssueCode(str, Enum):
     TEMPLATE_BREAKDOWN_MISMATCH = "template_breakdown_mismatch"
     TEMPLATE_ACTIVITY_MISMATCH = "template_activity_mismatch"
     UNVERIFIED_MARK_CLAIM = "unverified_mark_claim"
+    ORIGINAL_CANDIDATE_VALIDATION_FAILED = "original_candidate_validation_failed"
+    INVALID_ORIGINAL_CONTENT_FINGERPRINT = "invalid_original_content_fingerprint"
+    ORIGINAL_CONTENT_MISMATCH = "original_content_mismatch"
+    UNVERIFIED_EDITED_GRADING_CLAIM = "unverified_edited_grading_claim"
 
 
 @dataclass(frozen=True)
@@ -116,6 +122,44 @@ class FeedbackValidationResult:
     @property
     def real_publication_allowed(self) -> bool:
         return False
+
+
+@dataclass(frozen=True)
+class EditedFeedbackCandidate:
+    """Exact checked teacher wording, with the original generator's provenance."""
+
+    feedback_text: str
+    criterion_ids: tuple[str, ...]
+    evidence_span_ids: tuple[str, ...]
+    original_generation_source: GenerationSource
+    original_generated_at: datetime
+    input_fingerprint: str
+    original_content_fingerprint: str
+    edited_content_fingerprint: str
+
+
+@dataclass(frozen=True)
+class EditedFeedbackValidationResult:
+    """A successful result carries an immutable revision for semantic review."""
+
+    validation: FeedbackValidationResult
+    candidate: EditedFeedbackCandidate | None = None
+
+    def __post_init__(self) -> None:
+        if self.validation.passed != (self.candidate is not None):
+            raise ValueError("Only passing edit checks can carry an edited candidate.")
+
+    @property
+    def passed(self) -> bool:
+        return self.validation.passed
+
+    @property
+    def requires_teacher_review(self) -> bool:
+        return self.validation.requires_teacher_review
+
+    @property
+    def real_publication_allowed(self) -> bool:
+        return self.validation.real_publication_allowed
 
 
 def count_feedback_words(text: str) -> int:
@@ -199,6 +243,34 @@ def _aware_timestamp(value: object) -> bool:
         return False
 
 
+def _feedback_text_issue(text: object) -> FeedbackValidationIssue | None:
+    if text is None:
+        return _issue(Code.EMPTY_FEEDBACK, "Candidate feedback text is required.")
+    if type(text) is not str:
+        return _issue(Code.INVALID_FEEDBACK_TEXT, "Feedback must be text.")
+    try:
+        _generated_text_size(text, MAX_GENERATED_TEXT_BYTES)
+    except FeedbackLLMResponseTooLargeError:
+        return _issue(Code.OVERSIZED_FEEDBACK, "Feedback exceeds the shared UTF-8 byte limit.")
+    except UnicodeError:
+        return _issue(Code.INVALID_FEEDBACK_TEXT, "Feedback must be valid UTF-8 text.")
+    if not text.strip():
+        return _issue(Code.EMPTY_FEEDBACK, "Candidate feedback text is required.")
+    return None
+
+
+def _word_count_issue(words: int) -> FeedbackValidationIssue | None:
+    if not 40 <= words <= 100:
+        return _issue(Code.WORD_COUNT_OUT_OF_RANGE, "Feedback must contain 40 to 100 words inclusive.")
+    return None
+
+
+def _action_issue(text: str, request: FeedbackRequest) -> FeedbackValidationIssue | None:
+    if not _has_action(text, request):
+        return _issue(Code.ACTIONABLE_IMPROVEMENT_NOT_DETECTED, "A concrete rubric-related activity was not detected.")
+    return None
+
+
 def _inspect_draft(draft: FeedbackDraft) -> tuple[FeedbackDraft | None, FeedbackValidationIssue | None]:
     if not isinstance(draft, FeedbackDraft):
         return None, _issue(Code.INVALID_DRAFT, "A feedback draft object is required.")
@@ -224,21 +296,16 @@ def _inspect_draft(draft: FeedbackDraft) -> tuple[FeedbackDraft | None, Feedback
         return None, _issue(Code.INVALID_CRITERION_REFERENCE, "Criterion IDs must be exact nonblank strings in a list.")
     if not _valid_ids(raw.get("evidence_span_ids")):
         return None, _issue(Code.INVALID_EVIDENCE_REFERENCE, "Evidence IDs must be exact nonblank strings in a list.")
-    if status is FeedbackDraftStatus.DRAFT_READY and text is None:
-        return None, _issue(Code.EMPTY_FEEDBACK, "Candidate feedback text is required.")
-    if text is not None:
-        try:
-            _generated_text_size(text, MAX_GENERATED_TEXT_BYTES)
-        except FeedbackLLMResponseTooLargeError:
-            return None, _issue(Code.OVERSIZED_FEEDBACK, "Feedback exceeds the shared UTF-8 byte limit.")
-        except UnicodeError:
-            return None, _issue(Code.INVALID_FEEDBACK_TEXT, "Feedback must be valid UTF-8 text.")
-        if not text.strip():
-            return None, _issue(Code.EMPTY_FEEDBACK, "Candidate feedback text is required.")
+    if text is not None or status is FeedbackDraftStatus.DRAFT_READY:
+        problem = _feedback_text_issue(text)
+        if problem is not None:
+            return None, problem
     # Validate a raw mapping to avoid Pydantic serializer warnings with mutated data.
     # Subsequent text screening uses the original text rather than the normalized copy.
     try:
-        return FeedbackDraft.model_validate(raw), None
+        candidate = FeedbackDraft.model_validate(raw)
+        # Keep the exact text used for checks and content identities.
+        return candidate.model_copy(update={"feedback_text": text}), None
     except (ValidationError, TypeError, ValueError):
         return None, _issue(Code.INVALID_DRAFT, "The draft does not match the feedback schema.")
 
@@ -302,10 +369,10 @@ _TEMPLATE_PADDING = (
 )
 
 
-def _template_consistency(
-    request: FeedbackRequest, summary: TrustedMarkSummary, text: str
-) -> FeedbackValidationIssue | None:
-    """Compare the frozen template format positionally. This does not regenerate a draft."""
+def _template_mark_block(
+    request: FeedbackRequest, summary: TrustedMarkSummary
+) -> tuple[str, str]:
+    """Build the trusted opening and grouped breakdown for either validation path."""
     total = f"{_format_mark(summary.total_awarded)}/{_format_mark(summary.total_maximum)}"
     blank = request.answer_evidence_status is AnswerEvidenceStatus.CONFIRMED_BLANK
     if blank:
@@ -315,9 +382,6 @@ def _template_consistency(
             f"Your teacher-selected total is {total}. This draft explains those "
             "decisions; it does not reassess the answer and is for teacher review."
         )
-    if not text.startswith(opening + " "):
-        return _issue(Code.TEMPLATE_TOTAL_MISMATCH, "The template opening does not state the trusted total as required.")
-
     descriptions = {c.criterion_id: " ".join(c.description.split()) for c in request.criteria}
     groups = []
     for status, label in _TEMPLATE_GROUPS:
@@ -327,15 +391,26 @@ def _template_consistency(
         ]
         if entries:
             groups.append(label + ": " + "; ".join(entries) + ".")
-    breakdown = " ".join((opening, *groups))
+    return opening, " ".join((opening, *groups))
+
+
+def _template_consistency(
+    request: FeedbackRequest, summary: TrustedMarkSummary, text: str
+) -> FeedbackValidationIssue | None:
+    """Compare the frozen template format positionally. This does not regenerate a draft."""
+    opening, breakdown = _template_mark_block(request, summary)
+    if not text.startswith(opening + " "):
+        return _issue(Code.TEMPLATE_TOTAL_MISMATCH, "The template opening does not state the trusted total as required.")
     if not text.startswith(breakdown + " "):
         return _issue(Code.TEMPLATE_BREAKDOWN_MISMATCH, "The template mark entries or status groups do not match the trusted criteria.")
 
     target = next((c for c in summary.criteria if c.status is CriterionStatus.MISSING), None)
     if target is None:
         target = next((c for c in summary.criteria if c.status is CriterionStatus.PARTIAL), summary.criteria[0])
-    description = descriptions[target.criterion_id]
-    if blank:
+    description = next(
+        " ".join(c.description.split()) for c in request.criteria if c.criterion_id == target.criterion_id
+    )
+    if request.answer_evidence_status is AnswerEvidenceStatus.CONFIRMED_BLANK:
         activity = (
             f"Starting activity: write a short response addressing {description}, "
             "then use the rubric to build out the remaining requirements."
@@ -372,6 +447,12 @@ def _check_candidate(
             Status.FAILED_CHECKS, (problem,),
             word_count=0 if problem.code is Code.EMPTY_FEEDBACK else None,
         )
+    return _check_inspected_candidate(request, candidate, expected_source)
+
+
+def _check_inspected_candidate(
+    request: FeedbackRequest, candidate: FeedbackDraft, expected_source: GenerationSource
+) -> FeedbackValidationResult:
     summary = _trusted_mark_summary(request)
     issues = []
     if summary is None:
@@ -392,19 +473,21 @@ def _check_candidate(
         issues.append(_issue(Code.STALE_DRAFT, "The draft belongs to a different input snapshot."))
     if candidate.generated_by is not expected_source:
         issues.append(_issue(Code.GENERATION_SOURCE_MISMATCH, "The draft source differs from the trusted expected source."))
-    text = draft.feedback_text
+    text = candidate.feedback_text
     assert text is not None
     words = count_feedback_words(text)
-    if not 40 <= words <= 100:
-        issues.append(_issue(Code.WORD_COUNT_OUT_OF_RANGE, "Feedback must contain 40 to 100 words inclusive."))
+    length_issue = _word_count_issue(words)
+    if length_issue is not None:
+        issues.append(length_issue)
     if expected_source is GenerationSource.TEMPLATE:
         if summary is not None:
             template_issue = _template_consistency(request, summary, text)
             if template_issue is not None:
                 issues.append(template_issue)
     else:
-        if not _has_action(text, request):
-            issues.append(_issue(Code.ACTIONABLE_IMPROVEMENT_NOT_DETECTED, "A concrete rubric-related activity was not detected."))
+        action_issue = _action_issue(text, request)
+        if action_issue is not None:
+            issues.append(action_issue)
         if _GRADING_CLAIM.search(text):
             issues.append(_issue(Code.UNVERIFIED_MARK_CLAIM, "Generated feedback contains an unverified grading claim."))
     return FeedbackValidationResult(
@@ -414,19 +497,16 @@ def _check_candidate(
     )
 
 
-def validate_feedback_draft(
+def _authorized_snapshot(
     request: FeedbackRequest,
-    draft: FeedbackDraft,
     *,
-    access_context: FeedbackEligibilityAccessContext | None = None,
-    expected_source: ExpectedFeedbackSource | None = None,
-    expected_approved_rubric: ApprovedRubricResponse | None = None,
-    controlled_synthetic_fixture: FeedbackRequest | None = None,
-    expected_generation_source: GenerationSource | None = None,
-) -> FeedbackValidationResult:
-    """Check one candidate without generating, changing marks, or granting approval."""
+    access_context: FeedbackEligibilityAccessContext | None,
+    expected_source: ExpectedFeedbackSource | None,
+    expected_approved_rubric: ApprovedRubricResponse | None,
+    controlled_synthetic_fixture: FeedbackRequest | None,
+) -> tuple[FeedbackRequest | None, FeedbackValidationResult | None]:
     if isinstance(request, FeedbackRequest) and controlled_synthetic_fixture is request:
-        return FeedbackValidationResult(
+        return None, FeedbackValidationResult(
             Status.BLOCKED_INPUT,
             (_issue(Code.INELIGIBLE_INPUT, "The synthetic fixture must be independently controlled."),),
             eligibility_status=FeedbackEligibilityStatus.BLOCKED_SYNTHETIC_FIXTURE,
@@ -434,7 +514,7 @@ def validate_feedback_draft(
     try:
         snapshot = _validated_feedback_request_snapshot(request)
     except ValueError:
-        return FeedbackValidationResult(
+        return None, FeedbackValidationResult(
             Status.BLOCKED_INPUT, (_issue(Code.INVALID_INPUT, "The feedback input is invalid."),),
             eligibility_status=FeedbackEligibilityStatus.BLOCKED_INVALID_INPUT,
         )
@@ -448,12 +528,287 @@ def validate_feedback_draft(
     if not eligibility.eligible or not eligibility.synthetic_only or eligibility.real_publication_allowed:
         code = (Code.SOURCE_BINDING_MISMATCH
                 if eligibility.status is FeedbackEligibilityStatus.BLOCKED_STALE_SOURCE else Code.INELIGIBLE_INPUT)
-        return FeedbackValidationResult(
+        return None, FeedbackValidationResult(
             Status.BLOCKED_INPUT, (_issue(code, "The input did not pass trusted synthetic eligibility."),),
             eligibility_status=eligibility.status,
         )
+    return snapshot, None
+
+
+def validate_feedback_draft(
+    request: FeedbackRequest,
+    draft: FeedbackDraft,
+    *,
+    access_context: FeedbackEligibilityAccessContext | None = None,
+    expected_source: ExpectedFeedbackSource | None = None,
+    expected_approved_rubric: ApprovedRubricResponse | None = None,
+    controlled_synthetic_fixture: FeedbackRequest | None = None,
+    expected_generation_source: GenerationSource | None = None,
+) -> FeedbackValidationResult:
+    """Check one candidate without generating, changing marks, or granting approval."""
+    snapshot, blocked = _authorized_snapshot(
+        request,
+        access_context=access_context,
+        expected_source=expected_source,
+        expected_approved_rubric=expected_approved_rubric,
+        controlled_synthetic_fixture=controlled_synthetic_fixture,
+    )
+    if blocked is not None:
+        return blocked
+    assert snapshot is not None
     if type(expected_generation_source) is not GenerationSource:
         return FeedbackValidationResult(
             Status.BLOCKED_INPUT, (_issue(Code.INVALID_EXPECTED_SOURCE, "A trusted expected generation source is required."),)
         )
     return _check_candidate(snapshot, draft, expected_generation_source)
+
+
+_ORIGINAL_CONTENT_FORMAT = "scriptx-module4-original-feedback-content-v1"
+_EDITED_CONTENT_FORMAT = "scriptx-module4-edited-feedback-content-v1"
+
+# Narrow additions for edited prose. A retained, verified template block is
+# excluded from this screen. Ordinary academic numbers are not score claims.
+_EDITED_MARK_NUMBER = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)"
+_EDITED_MARK_DECLARATION = re.compile(
+    r"\b(?:full|partial|no)\s+credit\s*[:=]"
+    r"|\b(?:(?:your|the)\s+)?(?:teacher[- ]selected|selected|awarded)\s+"
+    r"(?:total|score|grade|marks?)\s*(?:[:=]|\b(?:is|are|was|were|of)\b)"
+    r"|\b(?:total|score|grade|marks?)\s*[:=]\s*(?:[+-]?\d|[a-f][+-]?\b)"
+    r"|\b(?:teacher[- ]selected|selected)\s+total\s+[+-]?\d"
+    rf"|\btotal\s+(?:is|equals)\s+{_EDITED_MARK_NUMBER}"
+    rf"(?:\s*(?:/|out\s+of)\s*{_EDITED_MARK_NUMBER}\b|\s*%|\s+(?:marks?|points?)\b)",
+    re.IGNORECASE,
+)
+_EDITED_CRITERION_DECLARATION = (
+    r"\s*(?:"
+    r"(?:[:=]\s*|(?:is|was|remains)\s+)"
+    r"(?:covered|partially[-_ ]covered|partial|missing|(?:full|partial|no)[-_ ]credit)\b"
+    r"|(?:\(\s*|[:=]\s*)[+-]?\d+(?:\.\d+)?\s*(?:/|out\s+of)\s*[+-]?\d"
+    rf"|[:=]\s*{_EDITED_MARK_NUMBER}\s*(?:marks?|points?)\b"
+    r")"
+)
+
+
+def _has_edited_grading_claim(text: str, request: FeedbackRequest) -> bool:
+    if _GRADING_CLAIM.search(text) or _EDITED_MARK_DECLARATION.search(text):
+        return True
+    labels = {label for row in request.criteria for label in (row.criterion_id, row.description)}
+    for label in labels:
+        exact_label = r"\s+".join(re.escape(word) for word in label.split())
+        if re.search(r"(?<!\w)" + exact_label + _EDITED_CRITERION_DECLARATION, text, re.IGNORECASE):
+            return True
+    return False
+
+
+def _stable_timestamp(value: datetime) -> datetime:
+    # Preserve wall time and offset in an immutable built-in datetime, even
+    # when the original datetime carried a caller-owned timezone object.
+    return datetime.fromisoformat(value.isoformat(timespec="microseconds"))
+
+
+def _content_hash(
+    format_version: str,
+    *,
+    text: str,
+    criterion_ids: Iterable[str],
+    evidence_span_ids: Iterable[str],
+    source: GenerationSource,
+    timestamp: datetime,
+    input_fingerprint: str,
+    original_fingerprint: str | None = None,
+) -> str:
+    """Hash compact sorted-key UTF-8 JSON without changing wording or array order."""
+    payload = {
+        "format": format_version,
+        "feedback_text": text,
+        "criterion_ids": list(criterion_ids),
+        "evidence_span_ids": list(evidence_span_ids),
+        "generation_source": source.value,
+        "generated_at_utc": timestamp.astimezone(timezone.utc).isoformat(timespec="microseconds"),
+        "input_fingerprint": input_fingerprint,
+    }
+    if original_fingerprint is not None:
+        payload["original_content_fingerprint"] = original_fingerprint
+    return hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _original_content_hash(candidate: FeedbackDraft, timestamp: datetime) -> str:
+    assert candidate.feedback_text is not None
+    assert candidate.input_fingerprint is not None
+    return _content_hash(
+        _ORIGINAL_CONTENT_FORMAT,
+        text=candidate.feedback_text,
+        criterion_ids=candidate.criterion_ids,
+        evidence_span_ids=candidate.evidence_span_ids,
+        source=candidate.generated_by,
+        timestamp=timestamp,
+        input_fingerprint=candidate.input_fingerprint,
+    )
+
+
+def compute_original_feedback_content_fingerprint(draft: FeedbackDraft) -> str:
+    """Identify a ready draft's exact text and binding. Warnings are excluded.
+
+    Trusted code captures this identity when the edit begins from a separately
+    verified draft. Computing it does not validate eligibility or authenticate it.
+    """
+    candidate, _ = _inspect_draft(draft)
+    if candidate is None or candidate.status is not FeedbackDraftStatus.DRAFT_READY:
+        raise ValueError("A structurally valid, ready original draft is required.")
+    try:
+        return _original_content_hash(candidate, _stable_timestamp(candidate.generated_at))
+    except (ValueError, OverflowError):
+        raise ValueError("The original timestamp could not be represented.") from None
+
+
+def compute_edited_feedback_content_fingerprint(candidate: EditedFeedbackCandidate) -> str:
+    """Recompute the exact revision identity. This operation grants no approval."""
+    return _content_hash(
+        _EDITED_CONTENT_FORMAT,
+        text=candidate.feedback_text,
+        criterion_ids=candidate.criterion_ids,
+        evidence_span_ids=candidate.evidence_span_ids,
+        source=candidate.original_generation_source,
+        timestamp=candidate.original_generated_at,
+        input_fingerprint=candidate.input_fingerprint,
+        original_fingerprint=candidate.original_content_fingerprint,
+    )
+
+
+def _invalid_edit(code: FeedbackValidationIssueCode, message: str) -> EditedFeedbackValidationResult:
+    return EditedFeedbackValidationResult(FeedbackValidationResult(Status.FAILED_CHECKS, (_issue(code, message),)))
+
+
+def _check_edited_content(
+    request: FeedbackRequest, text: str, criterion_ids: list[str], evidence_span_ids: list[str],
+    source: GenerationSource, original_result: FeedbackValidationResult,
+) -> FeedbackValidationResult:
+    summary = original_result.trusted_mark_summary
+    assert summary is not None
+    issues = _criterion_issues(request, criterion_ids)
+    issues.extend(_evidence_issues(request, evidence_span_ids))
+    words = count_feedback_words(text)
+    length_issue = _word_count_issue(words)
+    if length_issue is not None:
+        issues.append(length_issue)
+
+    prose = text
+    if source is GenerationSource.TEMPLATE:
+        _, block = _template_mark_block(request, summary)
+        if text.startswith(block) and text[len(block):len(block) + 1].isspace():
+            prose = text[len(block):]
+    action_issue = _action_issue(prose, request)
+    if action_issue is not None:
+        issues.append(action_issue)
+    if _has_edited_grading_claim(prose, request):
+        issues.append(_issue(Code.UNVERIFIED_EDITED_GRADING_CLAIM, "Correct or remove unverified mark or criterion status declarations."))
+    return FeedbackValidationResult(
+        Status.FAILED_CHECKS if issues else Status.CHECKS_PASSED, tuple(issues), word_count=words,
+        input_fingerprint=original_result.input_fingerprint,
+        trusted_mark_summary=summary,
+    )
+
+
+def validate_edited_feedback(
+    request: FeedbackRequest,
+    original_draft: FeedbackDraft,
+    *,
+    edited_text: str,
+    criterion_ids: list[str],
+    evidence_span_ids: list[str],
+    expected_input_fingerprint: str,
+    expected_original_content_fingerprint: str,
+    expected_generation_source: GenerationSource,
+    access_context: FeedbackEligibilityAccessContext | None = None,
+    expected_source: ExpectedFeedbackSource | None = None,
+    expected_approved_rubric: ApprovedRubricResponse | None = None,
+    controlled_synthetic_fixture: FeedbackRequest | None = None,
+) -> EditedFeedbackValidationResult:
+    """Check an exact revision from a trusted original using current synthetic facts.
+
+    Resolve sources and the original independently before calling. Content identities
+    do not establish authentication, live source freshness, or revision locking.
+    The operation is synchronous and gives no approval or publication authority.
+    """
+    snapshot, blocked = _authorized_snapshot(
+        request,
+        access_context=access_context,
+        expected_source=expected_source,
+        expected_approved_rubric=expected_approved_rubric,
+        controlled_synthetic_fixture=controlled_synthetic_fixture,
+    )
+    if blocked is not None:
+        return EditedFeedbackValidationResult(blocked)
+    assert snapshot is not None
+    if type(expected_generation_source) is not GenerationSource:
+        return EditedFeedbackValidationResult(FeedbackValidationResult(
+            Status.BLOCKED_INPUT, (_issue(Code.INVALID_EXPECTED_SOURCE, "A trusted expected generation source is required."),)
+        ))
+    if type(expected_input_fingerprint) is not str or not _FINGERPRINT.fullmatch(expected_input_fingerprint):
+        return _invalid_edit(Code.INVALID_FINGERPRINT, "A canonical input fingerprint is required for the edit.")
+    if type(expected_original_content_fingerprint) is not str or not _FINGERPRINT.fullmatch(expected_original_content_fingerprint):
+        return _invalid_edit(Code.INVALID_ORIGINAL_CONTENT_FINGERPRINT, "A canonical original-content fingerprint is required.")
+
+    original, problem = _inspect_draft(original_draft)
+    original_issue = _issue(Code.ORIGINAL_CANDIDATE_VALIDATION_FAILED, "The original generated candidate must pass validation before editing.")
+    if original is None:
+        return EditedFeedbackValidationResult(FeedbackValidationResult(Status.FAILED_CHECKS, (original_issue, problem)))
+    original_result = _check_inspected_candidate(snapshot, original, expected_generation_source)
+    if original_result.status is Status.BLOCKED_INPUT:
+        return EditedFeedbackValidationResult(original_result)
+    if not original_result.passed:
+        return EditedFeedbackValidationResult(FeedbackValidationResult(
+            Status.FAILED_CHECKS, (original_issue, *original_result.issues)
+        ))
+    canonical = original_result.input_fingerprint
+    assert canonical is not None
+    if not hmac.compare_digest(canonical, expected_input_fingerprint):
+        return _invalid_edit(Code.STALE_DRAFT, "The edit belongs to a different input snapshot.")
+
+    try:
+        timestamp = _stable_timestamp(original.generated_at)
+        original_content = _original_content_hash(original, timestamp)
+    except (ValueError, OverflowError):
+        return _invalid_edit(Code.INVALID_TIMESTAMP, "The original timestamp could not be represented.")
+    if not hmac.compare_digest(original_content, expected_original_content_fingerprint):
+        return _invalid_edit(Code.ORIGINAL_CONTENT_MISMATCH, "The original content changed or belongs to another candidate.")
+
+    text_issue = _feedback_text_issue(edited_text)
+    if text_issue is not None:
+        return EditedFeedbackValidationResult(FeedbackValidationResult(
+            Status.FAILED_CHECKS, (text_issue,), word_count=0 if text_issue.code is Code.EMPTY_FEEDBACK else None,
+            input_fingerprint=canonical, trusted_mark_summary=original_result.trusted_mark_summary,
+        ))
+    raw_issues = []
+    if not _valid_ids(criterion_ids):
+        raw_issues.append(_issue(Code.INVALID_CRITERION_REFERENCE, "Criterion IDs must be exact nonblank strings in a list."))
+    if not _valid_ids(evidence_span_ids):
+        raw_issues.append(_issue(Code.INVALID_EVIDENCE_REFERENCE, "Evidence IDs must be exact nonblank strings in a list."))
+    if raw_issues:
+        return EditedFeedbackValidationResult(FeedbackValidationResult(
+            Status.FAILED_CHECKS, tuple(raw_issues),
+            input_fingerprint=canonical, trusted_mark_summary=original_result.trusted_mark_summary,
+        ))
+
+    edited_criteria = list(criterion_ids)
+    edited_evidence = list(evidence_span_ids)
+    checked = _check_edited_content(
+        snapshot, edited_text, edited_criteria, edited_evidence, original.generated_by, original_result,
+    )
+    if not checked.passed:
+        return EditedFeedbackValidationResult(checked)
+    candidate = EditedFeedbackCandidate(
+        feedback_text=edited_text,
+        criterion_ids=tuple(edited_criteria),
+        evidence_span_ids=tuple(edited_evidence),
+        original_generation_source=original.generated_by,
+        original_generated_at=timestamp,
+        input_fingerprint=canonical,
+        original_content_fingerprint=original_content,
+        edited_content_fingerprint="",
+    )
+    return EditedFeedbackValidationResult(
+        checked, replace(candidate, edited_content_fingerprint=compute_edited_feedback_content_fingerprint(candidate)),
+    )
