@@ -172,6 +172,14 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         async def saved_source(payload, _username):
             return payload
 
+        env_patcher = patch.dict(os.environ, {"AUTH_JWT_SECRET": "test-only-rubric-draft-secret-at-least-32-bytes"})
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
+
+        owner_patcher = patch("app.main.verify_assessment_ownership_if_exists", new_callable=AsyncMock, return_value=None)
+        owner_patcher.start()
+        self.addCleanup(owner_patcher.stop)
+
         patcher = patch("app.main.save_marking_scheme_source", side_effect=saved_source)
         patcher.start()
         self.addCleanup(patcher.stop)
