@@ -49,6 +49,7 @@ from app.services.agent_demo import (
 )
 from app.services.agent_demo_store import AgentDemoStore, SupabaseStorageError
 from app.services.rubric_agent import create_rubric_draft, preview_rubric_scan
+from app.services.marking_scheme_source import save_marking_scheme_source
 from app.services.rubric_review import RubricReviewCheck, RubricReviewStatus, review_configured, review_progress, start_review
 from app.services.rubric_validation import RubricImportError
 from app.services.supabase_auth import (
@@ -102,6 +103,9 @@ async def draft_rubric_from_script(payload: RubricDraftRequest, owner: Teacher) 
         raise HTTPException(422, "An assessment ID is required for rubric review.")
     if payload.assessmentId:
         await verify_assessment_ownership_if_exists(payload.assessmentId, owner.username)
+        payload = await save_marking_scheme_source(payload, owner.username)
+    else:
+        raise HTTPException(422, "An assessment ID is required to save the marking scheme.")
     try:
         if payload.previewOnly:
             return RubricSourcePreview(transcript=await preview_rubric_scan(payload))

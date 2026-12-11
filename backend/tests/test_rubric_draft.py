@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 import httpx
+from fastapi import HTTPException
 
 from app.main import app
 from app.schemas.auth import SessionUserSchema
@@ -167,6 +168,28 @@ class RubricValidationTests(unittest.TestCase):
 
 
 class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        async def saved_source(payload, _username):
+            return payload
+
+        patcher = patch("app.main.save_marking_scheme_source", side_effect=saved_source)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def test_failed_source_save_stops_drafting(self):
+        payload = {"text": "Q1. Define encapsulation. [2 marks]", "assessmentId": "asm-rubric-test"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            with (
+                patch("app.services.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
+                patch("app.main.review_configured", return_value=False),
+                patch("app.main.save_marking_scheme_source", side_effect=HTTPException(503, "Source save failed")) as save,
+                patch("app.main.create_rubric_draft") as generator,
+            ):
+                response = await client.post("/api/v1/module2/rubric/draft-from-script", json=payload, headers=_teacher_headers())
+        self.assertEqual(response.status_code, 503)
+        save.assert_awaited_once()
+        generator.assert_not_called()
+
     async def test_marked_model_answer_parts_are_assembled_and_only_failed_part_is_retried(self):
         source = (
             "Objects | Sample model answer   Page 1\nTotal: 4 marks\n"
@@ -256,6 +279,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         payload = {
             "pages": [{"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIQ=="}],
             "previewOnly": True,
+            "assessmentId": "asm-rubric-test",
         }
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             with (
@@ -326,7 +350,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
             ):
                 response = await client.post(
                     "/api/v1/module2/rubric/draft-from-script",
-                    json={"pages": [{"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIQ=="}]},
+                    json={"pages": [{"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIQ=="}], "assessmentId": "asm-rubric-test"},
                     headers=_teacher_headers(),
                 )
 
@@ -349,8 +373,8 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         )
         path = "/api/v1/module2/rubric/draft-from-script"
         requests = [
-            {"text": source},
-            {"pages": [{"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIQ=="}]},
+            {"text": source, "assessmentId": "asm-rubric-test"},
+            {"pages": [{"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIQ=="}], "assessmentId": "asm-rubric-test"},
         ]
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             with (
@@ -380,7 +404,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
 
                 corrected = "Q1. Define encapsulation. [2 marks]\nBundles data and methods."
                 generator.return_value = RubricCandidate(json.dumps(draft()), "test", "openrouter", "test")
-                response = await client.post(path, json={"text": corrected, "pages": []}, headers=headers)
+                response = await client.post(path, json={"text": corrected, "pages": [], "assessmentId": "asm-rubric-test"}, headers=headers)
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.json()["transcript"], corrected)
                 self.assertEqual(generator.await_args.args[0], corrected)
@@ -469,7 +493,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         invalid = draft()
         invalid["questions"][0]["criteria"][0]["acceptedAlternatives"] = []
         path = "/api/v1/module2/rubric/draft-from-script"
-        upload = {"pages": [{"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIQ=="}]}
+        upload = {"pages": [{"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIQ=="}], "assessmentId": "asm-rubric-test"}
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             with (
                 patch.dict(os.environ, {"AUTH_JWT_SECRET": "test-only-rubric-draft-secret-at-least-32-bytes"}),

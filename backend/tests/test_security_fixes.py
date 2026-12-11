@@ -226,7 +226,9 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(res_other.status_code, 403)
 
             # Owner teacher succeeds; and any teacher succeeds when assessmentId doesn't exist yet (e.g., asm-mid-2026)
-            with patch("app.main.create_rubric_draft", new_callable=AsyncMock) as mock_draft:
+            with patch("app.main.create_rubric_draft", new_callable=AsyncMock) as mock_draft, patch(
+                "app.main.save_marking_scheme_source", new_callable=AsyncMock, side_effect=lambda payload, _username: payload
+            ) as mock_save:
                 from app.schemas.module2 import RubricDraftResponse
                 mock_draft.return_value = RubricDraftResponse(
                     questions=draft()["questions"],
@@ -245,6 +247,7 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
                     headers={"Authorization": f"Bearer {t2_tok}"},
                 )
                 self.assertEqual(ok_new_asm.status_code, 200)
+                self.assertEqual(mock_save.await_count, 2)
 
             # 2. contract/validate requires TEACHER
             contract_json = sample_contract()
