@@ -1,12 +1,15 @@
 """Public input and draft-only output for Module 4 feedback generation."""
 
+from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.feedback import CriterionStatus, FeedbackDraft, GenerationSource
+from app.services.feedback.llm_client import MAX_GENERATED_TEXT_BYTES
 from app.services.feedback.service import FeedbackServiceFailureReason, FeedbackServiceStatus
+from app.services.feedback.validation import FeedbackValidationIssueCode
 
 
 ResourceId = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")]
@@ -93,5 +96,56 @@ class FeedbackGenerationResponse(BaseModel):
     fallback_attempted: bool
     message: str
     warnings: tuple[str, ...] = ()
+    requires_teacher_review: Literal[True] = True
+    real_publication_allowed: Literal[False] = False
+
+
+class FeedbackEditValidationRequest(FeedbackGenerationRequest):
+    """Repeat the exact marking snapshot and supply only the revised feedback."""
+
+    input_fingerprint: Fingerprint
+    original_content_fingerprint: Fingerprint
+    edited_text: str = Field(strict=True, max_length=MAX_GENERATED_TEXT_BYTES)
+    criterion_ids: list[SelectionId] = Field(max_length=256)
+    evidence_span_ids: list[SelectionId] = Field(max_length=256)
+
+    @model_validator(mode="after")
+    def validate_edit_fields(self):
+        try:
+            byte_count = len(self.edited_text.encode("utf-8"))
+        except UnicodeError:
+            raise ValueError("Edited feedback must be valid UTF-8.") from None
+        if byte_count > MAX_GENERATED_TEXT_BYTES:
+            raise ValueError("Edited feedback exceeds the byte limit.")
+        for references in (self.criterion_ids, self.evidence_span_ids):
+            if any(reference != reference.strip() for reference in references):
+                raise ValueError("Edited references must use exact identifiers.")
+            if len(set(references)) != len(references):
+                raise ValueError("Edited references must be unique.")
+        return self
+
+
+class FeedbackEditedCandidateResponse(BaseModel):
+    feedback_text: str
+    criterion_ids: tuple[str, ...]
+    evidence_span_ids: tuple[str, ...]
+    original_generation_source: GenerationSource
+    original_generated_at: datetime
+    input_fingerprint: Fingerprint
+    original_content_fingerprint: Fingerprint
+    edited_content_fingerprint: Fingerprint
+
+
+class FeedbackValidationIssueResponse(BaseModel):
+    code: FeedbackValidationIssueCode
+    message: str
+
+
+class FeedbackEditValidationResponse(BaseModel):
+    status: Literal["checks_passed", "failed_checks"]
+    candidate: FeedbackEditedCandidateResponse | None = None
+    trusted_mark_summary: FeedbackMarkSummary | None = None
+    word_count: int | None = None
+    issues: tuple[FeedbackValidationIssueResponse, ...] = ()
     requires_teacher_review: Literal[True] = True
     real_publication_allowed: Literal[False] = False
