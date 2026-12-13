@@ -49,7 +49,7 @@ def resolve_env_var(name: str, default: str = "") -> str:
     val = os.getenv(name, "").strip()
     if val:
         return val
-    base_dir = Path(__file__).resolve().parents[3]
+    base_dir = Path(__file__).resolve().parents[4]
     for env_path in (base_dir / ".env", base_dir.parent / "frontend" / ".env"):
         if env_path.exists():
             for line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():

@@ -1,6 +1,6 @@
 "use client";
 
-import { Badge, Button, Card } from "@/components/ui";
+import { Badge, Button, Card } from "@/components/shared/ui";
 import type { RubricCriterion, RubricSubquestion } from "@/lib/types";
 
 type Props = {

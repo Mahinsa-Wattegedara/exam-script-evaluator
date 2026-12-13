@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { Fragment, useMemo, useRef, useState } from "react";
-import { Alert, Badge, Button } from "@/components/ui";
+import { Alert, Badge, Button } from "@/components/shared/ui";
 import { formatBytes, loadImage, putBlob } from "@/lib/image-utils";
 import { MAX_FILE_BYTES, MAX_IMAGES_PER_SCRIPT, MAX_SCRIPTS, nowIso, pseudonym, uid } from "@/lib/logic";
 import { useStore } from "@/lib/store";

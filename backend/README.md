@@ -41,10 +41,10 @@ uvicorn app.main:app --reload --port 8000
 4. Configure `AGENT_XMPP_PORT`, `AGENT_A_JID`, `AGENT_A_PASSWORD`, `AGENT_B_JID`, and `AGENT_B_PASSWORD` in `backend/.env`. Keep credentials private. The bundled Prosody configuration is for local development and binds XMPP to loopback.
 5. Start the backend and frontend and sign in as an Admin. Agent messages are persisted by the backend service-role key and streamed to the dashboard only after the Supabase write succeeds.
 The evaluator decisions remain deterministic demo fixtures. SPADE supplies the agent runtime and FIPA ACL message construction; no LLM is called.
-The evaluator decisions remain deterministic demo fixtures. SPADE supplies the agent runtime and FIPA ACL message construction; no LLM is called.
-## Module 2 approved rubric storage
 ## Module 2 approved rubric storage
 Authenticated approval and version retrieval endpoints, database migration setup,
 request examples and verification instructions are documented in
 [Approved rubric storage API](docs/module2-approved-rubrics.md).
-[Approved rubric storage API](docs/module2-approved-rubrics.md).
+
+The [independent evaluation API](docs/module2-evaluations.md) describes how to
+run Evaluators A and B and pass a controlled revision from Module 3.

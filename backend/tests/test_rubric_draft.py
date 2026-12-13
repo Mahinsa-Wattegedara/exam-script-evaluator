@@ -220,7 +220,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
                 point["sourceLines"] = [1, 2]
             else:
                 point["sourceLines"] = [1] if error else [2]
-            return RubricCandidate(json.dumps({"criteria": [point]}), "test", "gemini", "test")
+            return RubricCandidate(json.dumps({"criteria": [point]}), "test", "test")
 
         with (
             patch.dict(os.environ, {"RUBRIC_MAX_ATTEMPTS": "2"}),
@@ -252,7 +252,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         part["answerLines"] = [2, 3]
         point = question["criteria"][0]
         point.update(sourceLine=2, sourceExcerpt='A class groups "state" with behavior.')
-        candidate = RubricCandidate(json.dumps(data), "test", "gemini", "test")
+        candidate = RubricCandidate(json.dumps(data), "test", "test")
 
         with patch("app.services.rubric.rubric_agent.generate_rubric_candidate", return_value=candidate) as generator:
             result = await create_rubric_draft(RubricDraftRequest(text=source))
@@ -321,13 +321,12 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         invalid["questions"][0]["criteria"][0]["sourceExcerpt"] = "Groups attributes with operations"
         client = AsyncMock()
         client.post.side_effect = [
-            httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(candidate)}}]})
+            httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(candidate)}]}}]})
             for candidate in (invalid, valid)
         ]
-        settings = {"RUBRIC_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "test-key"}
         with (
             patch.dict("os.environ", {"RUBRIC_MAX_ATTEMPTS": "2"}),
-            patch("app.services.rubric.rubric_draft._resolve_env_var", side_effect=lambda name, default="": settings.get(name, default)),
+            patch("app.services.rubric.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
             patch("app.services.rubric.rubric_draft.httpx.AsyncClient") as factory,
         ):
             factory.return_value.__aenter__.return_value = client
@@ -337,17 +336,18 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result.questions[0].criteria[0].sourceExcerpt, "Bundles data and methods")
         self.assertEqual(client.post.await_count, 2)
-        messages = client.post.await_args.kwargs["json"]["messages"]
-        self.assertEqual(messages[-2], {"role": "assistant", "content": json.dumps(invalid)})
-        self.assertIn("Q2/C13", messages[-1]["content"])
-        self.assertIn("copy a short, exact quote", messages[-1]["content"])
+        prompt = client.post.await_args.kwargs["json"]["contents"][0]["parts"][0]["text"]
+        self.assertIn("PREVIOUS INVALID DRAFT", prompt)
+        self.assertIn(json.dumps(invalid), prompt)
+        self.assertIn("Q2/C13", prompt)
+        self.assertIn("copy a short, exact quote", prompt)
 
     async def test_unrepaired_evidence_error_returns_clear_message_and_ocr_text(self):
         source = "[Page 1]\nQ2. Define encapsulation. [2 marks]\nBundles data and methods; restricts access to state."
         invalid = draft()
         invalid["questions"][0]["number"] = "Q2"
         invalid["questions"][0]["criteria"][0].update(id="C13", sourceExcerpt="Groups attributes with operations")
-        candidate = RubricCandidate(json.dumps(invalid), "test", "openrouter", "test")
+        candidate = RubricCandidate(json.dumps(invalid), "test", "test")
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             with (
                 patch.dict(os.environ, {"RUBRIC_MAX_ATTEMPTS": "2", "AUTH_JWT_SECRET": "test-only-rubric-draft-secret-at-least-32-bytes"}),
@@ -411,7 +411,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
                 generator.assert_not_called()
 
                 corrected = "Q1. Define encapsulation. [2 marks]\nBundles data and methods."
-                generator.return_value = RubricCandidate(json.dumps(draft()), "test", "openrouter", "test")
+                generator.return_value = RubricCandidate(json.dumps(draft()), "test", "test")
                 response = await client.post(path, json={"text": corrected, "pages": [], "assessmentId": "asm-rubric-test"}, headers=headers)
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.json()["transcript"], corrected)
@@ -426,7 +426,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
             if "Q2." in transcript:
                 self.assertNotIn("Q1.", transcript)
                 data["questions"][0]["number"] = "Q2"
-            return RubricCandidate(json.dumps(data), "test", "openrouter", "test")
+            return RubricCandidate(json.dumps(data), "test", "test")
 
         with (
             patch("app.services.rubric.rubric_agent.CHUNK_THRESHOLD", 1),
@@ -453,7 +453,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(second_question_finished.wait(), timeout=1)
             else:
                 second_question_finished.set()
-            return RubricCandidate(json.dumps(data), "test", "openrouter", "test")
+            return RubricCandidate(json.dumps(data), "test", "test")
 
         with patch("app.services.rubric.rubric_agent.generate_rubric_candidate", side_effect=generate) as generator:
             result = await create_rubric_draft(RubricDraftRequest(text=source))
@@ -489,7 +489,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
             patch("app.services.rubric.rubric_agent.generate_rubric_candidate") as generator,
         ):
             generator.side_effect = [
-                RubricCandidate(json.dumps(data), "test", "openrouter", "test")
+                RubricCandidate(json.dumps(data), "test", "test")
                 for data in [invalid, invalid, valid]
             ]
             result = await create_rubric_draft(RubricDraftRequest(text="Total: 3 marks\nBundles data and methods."))
@@ -507,7 +507,6 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
                 patch.dict(os.environ, {"AUTH_JWT_SECRET": "test-only-rubric-draft-secret-at-least-32-bytes"}),
                 patch("app.services.auth.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
                 patch("app.main.review_configured", return_value=False),
-                patch("app.services.rubric.rubric_draft._resolve_env_var", return_value="gemini"),
                 patch("app.services.rubric.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
                 patch("app.services.rubric.rubric_draft._resolve_gemini_model", return_value="gemini-test"),
                 patch("app.services.rubric.rubric_draft._call_gemini_vision_json", new_callable=AsyncMock) as gemini,
@@ -530,8 +529,8 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_insufficient_source_does_not_retry_generation(self):
         client = AsyncMock()
-        client.post.return_value = httpx.Response(200, json={"choices": [{"message": {"content": '{"questions": []}'}}]})
-        with patch("app.services.rubric.rubric_draft._resolve_env_var", return_value="test-value"), patch("app.services.rubric.rubric_draft.httpx.AsyncClient") as factory:
+        client.post.return_value = httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '{"questions": []}'}]}}]})
+        with patch("app.services.rubric.rubric_draft._resolve_gemini_api_key", return_value="test-key"), patch("app.services.rubric.rubric_draft.httpx.AsyncClient") as factory:
             factory.return_value.__aenter__.return_value = client
             with self.assertRaisesRegex(ValueError, "source gives clear marks"):
                 await create_rubric_draft(RubricDraftRequest(text="Section B: Poster layout"))
@@ -541,10 +540,10 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         invalid = draft()
         invalid["questions"][0]["criteria"][0]["acceptedAlternatives"] = []
         def response(data):
-            return httpx.Response(200, json={"model": "test-model", "choices": [{"message": {"content": json.dumps(data)}}]})
+            return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(data)}]}}]})
         client = AsyncMock()
         client.post.side_effect = [response(invalid), response(draft())]
-        with patch("app.services.rubric.rubric_draft._resolve_env_var", side_effect=lambda name, default="": "test-key" if name == "OPENROUTER_API_KEY" else "test-model"), patch("app.services.rubric.rubric_draft.httpx.AsyncClient") as factory:
+        with patch("app.services.rubric.rubric_draft._resolve_gemini_api_key", return_value="test-key"), patch("app.services.rubric.rubric_draft.httpx.AsyncClient") as factory:
             factory.return_value.__aenter__.return_value = client
             result = await create_rubric_draft(RubricDraftRequest(text="Q1. Define encapsulation. (2 marks)\nBundles data and methods."))
         self.assertEqual(client.post.await_count, 2)
@@ -552,8 +551,8 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_repeated_invalid_output_fails_after_one_repair(self):
         client = AsyncMock()
-        client.post.return_value = httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
-        with patch("app.services.rubric.rubric_draft._resolve_env_var", return_value="test-value"), patch("app.services.rubric.rubric_draft.httpx.AsyncClient") as factory:
+        client.post.return_value = httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "{}"}]}}]})
+        with patch("app.services.rubric.rubric_draft._resolve_gemini_api_key", return_value="test-key"), patch("app.services.rubric.rubric_draft.httpx.AsyncClient") as factory:
             factory.return_value.__aenter__.return_value = client
             with self.assertRaisesRegex(ValueError, "after a correction attempt"):
                 await create_rubric_draft(RubricDraftRequest(text="Teacher answer"))

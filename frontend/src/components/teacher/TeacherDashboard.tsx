@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Badge, fmtTime } from "@/components/ui";
+import { Badge, fmtTime } from "@/components/shared/ui";
 import { STAGES, orderedImages, scriptStage, scriptStatus } from "@/lib/logic";
 import { getPartialOptions, useStore } from "@/lib/store";
 import type { StudentReviewRequest } from "@/lib/types";

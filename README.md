@@ -38,6 +38,25 @@ exam-script-evaluator/
 └── README.md           # Quick-start guide and system documentation
 ```
 
+### Find your way around
+
+| What you want to work on | Where to look |
+| --- | --- |
+| Pages and their URLs | `frontend/src/app/` — each page has a `page.tsx`; `app/api/` contains frontend API proxies. |
+| UI components | `frontend/src/components/` — grouped into `admin`, `auth`, `landing`, `layout`, `rubric`, `scripts`, `student`, `teacher`, and `shared`. |
+| Frontend state, types, and utilities | `frontend/src/lib/` |
+| Images and other public assets | `frontend/public/` |
+| Backend API entry point | `backend/app/main.py` and `backend/app/routes/` |
+| Backend business logic and integrations | `backend/app/services/` — OCR provider adapters are in `ocr/providers/`. |
+| Request and response models | `backend/app/schemas/` |
+| Database changes | `backend/supabase/migrations/` |
+| Automated tests | `backend/tests/` and `frontend/tests/` |
+| Rubric storage setup | `backend/docs/module2-approved-rubrics.md` |
+| Local launch scripts | `run.ps1` and `run.bat` at the repository root |
+
+Next.js route files remain under `frontend/src/app/`; reusable components are
+organized separately so moving a component does not change a page URL.
+
 ---
 
 ## 👥 Team Workflow & Module Branches

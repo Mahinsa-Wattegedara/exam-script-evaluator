@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import "react-image-crop/dist/ReactCrop.css";
 import "./globals.css";
-import { AppShell } from "@/components/AppShell";
+import { AppShell } from "@/components/layout/AppShell";
 import { StoreProvider } from "@/lib/store";
 
 const inter = Inter({
