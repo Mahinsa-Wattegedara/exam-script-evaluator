@@ -47,8 +47,43 @@ function EvaluationWorkspace({ state, storageKey }: { state: State; storageKey: 
   const lookupKey = JSON.stringify([assessmentId, questionId]);
   const currentLookup = rubricLookup?.key === lookupKey ? rubricLookup : undefined;
   const rubric = currentLookup?.rubric;
+  const pendingRunId = run && (run.status === "QUEUED" || run.status === "RUNNING") ? run.run_id : undefined;
+  const runAssessmentId = run?.assessment_id;
+  const runQuestionId = run?.question_id;
+  const runRubricId = run?.rubric_id;
+  const runRubricVersion = run?.rubric_version;
 
   useEffect(() => setRecent(loadRecent(storageKey)), [storageKey]);
+
+  useEffect(() => {
+    if (!pendingRunId) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let failedReads = 0;
+    const poll = async () => {
+      try {
+        const current = await loadEvaluation(pendingRunId, controller.signal);
+        if (controller.signal.aborted) return;
+        failedReads = 0;
+        setRun(previous => previous?.run_id === current.run_id &&
+          (previous.status === "QUEUED" || previous.status === "RUNNING") ? current : previous);
+        if (current.status !== "QUEUED" && current.status !== "RUNNING") return;
+      } catch {
+        if (controller.signal.aborted) return;
+        failedReads += 1;
+        if (failedReads >= 3) {
+          setMessage("Automatic updates stopped. Use Refresh results to check the saved run.");
+          return;
+        }
+      }
+      timer = setTimeout(poll, 2500);
+    };
+    timer = setTimeout(poll, 2500);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [pendingRunId]);
 
   useEffect(() => {
     if (!assessmentId || !questionId) return;
@@ -60,13 +95,13 @@ function EvaluationWorkspace({ state, storageKey }: { state: State; storageKey: 
   }, [assessmentId, questionId, lookupKey]);
 
   useEffect(() => {
-    if (!run || rubric?.rubricId === run.rubric_id) return;
+    if (!runAssessmentId || !runQuestionId || !runRubricId || !runRubricVersion || rubric?.rubricId === runRubricId) return;
     let ignored = false;
-    loadApprovedRubric(run.assessment_id, run.question_id, run.rubric_version)
-      .then(saved => { if (!ignored && saved.rubricId === run.rubric_id) setResultRubric(saved); })
+    loadApprovedRubric(runAssessmentId, runQuestionId, runRubricVersion)
+      .then(saved => { if (!ignored && saved.rubricId === runRubricId) setResultRubric(saved); })
       .catch(() => { /* The stored criterion IDs are still available. */ });
     return () => { ignored = true; };
-  }, [run, rubric?.rubricId]);
+  }, [runAssessmentId, runQuestionId, runRubricId, runRubricVersion, rubric?.rubricId]);
 
   function remember(item: RecentRun) {
     const next = [item, ...recent.filter(existing => existing.id !== item.id)].slice(0, 12);
@@ -136,7 +171,7 @@ function EvaluationWorkspace({ state, storageKey }: { state: State; storageKey: 
                   </select>
                 </label>
                 <Button type="submit" variant="primary" disabled={!rubric || !!busy}>
-                  {busy === "running" ? "Running evaluators…" : "Run both evaluators"}
+                  {busy === "running" ? "Submitting evaluation…" : "Run both evaluators"}
                 </Button>
               </div>
               {rubric ? <p className="text-xs text-secondary">Approved rubric v{rubric.version} · {rubric.question.maxMarks} marks</p>
@@ -176,7 +211,7 @@ function EvaluationWorkspace({ state, storageKey }: { state: State; storageKey: 
           </div>
         </Card>
       </div>
-      {busy && <p role="status" className="text-sm text-secondary">{busy === "running" ? "Evaluators A and B are marking this answer." : "Loading the saved evaluation…"}</p>}
+      {busy && <p role="status" className="text-sm text-secondary">{busy === "running" ? "Submitting the answer for grading." : "Loading the saved evaluation…"}</p>}
       {message && <div role="alert"><Alert tone="red" title="Evaluation could not be confirmed">{message}</Alert></div>}
       {run && <EvaluationResults run={run} answer={resultAnswer}
         rubric={rubric?.rubricId === run.rubric_id ? rubric : resultRubric} busy={!!busy} onRefresh={() => void openRun(run.run_id)} />}

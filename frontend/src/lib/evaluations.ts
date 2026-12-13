@@ -26,6 +26,8 @@ export type EvaluationRun = {
   transcript_version: number;
   rubric_id: string;
   rubric_version: number;
+  status: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+  failure_reason: "EVALUATOR_FAILED" | "WORKER_INTERRUPTED" | "WORKER_ERROR" | "WORKER_TIMEOUT" | null;
   initial: [EvaluatorOutcome, EvaluatorOutcome] | null;
   revision_started: boolean;
   revision: [EvaluatorOutcome, EvaluatorOutcome] | null;
@@ -52,6 +54,6 @@ export async function startEvaluation(runId: string, answer: AnswerReady, rubric
   }));
 }
 
-export async function loadEvaluation(runId: string) {
-  return readEvaluation(await fetch(`/api/evaluations?run_id=${encodeURIComponent(runId)}`, { cache: "no-store" }));
+export async function loadEvaluation(runId: string, signal?: AbortSignal) {
+  return readEvaluation(await fetch(`/api/evaluations?run_id=${encodeURIComponent(runId)}`, { cache: "no-store", signal }));
 }

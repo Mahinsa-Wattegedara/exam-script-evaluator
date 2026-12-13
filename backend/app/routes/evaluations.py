@@ -3,19 +3,16 @@
 import re
 from uuid import UUID
 
-import httpx
 from fastapi import APIRouter, HTTPException
 
 from app.routes.approved_rubrics import Repository, Teacher
 from app.schemas.evaluation import EvaluationRun, StartEvaluation
-from app.services.evaluation_providers import create_evaluation_provider
-from app.services.evaluation_runs import EvaluationRunStore, start_evaluation
-from app.services.evaluators import Evaluator
+from app.services.evaluation_runs import EvaluationRunStore, enqueue_evaluation
 
 router = APIRouter(prefix="/api/v1/module2/evaluations", tags=["Independent evaluation"])
 
 
-@router.post("", response_model=EvaluationRun)
+@router.post("", response_model=EvaluationRun, status_code=202)
 async def start(payload: StartEvaluation, teacher: Teacher, rubrics: Repository) -> EvaluationRun:
     answer = payload.answer
     if answer.approval_status != "APPROVED" or answer.routing_status != "READY_FOR_AI":
@@ -29,18 +26,7 @@ async def start(payload: StartEvaluation, teacher: Teacher, rubrics: Repository)
     if len(versions) != 1:
         raise HTTPException(409, "The requested rubric version is ambiguous.")
     store = EvaluationRunStore(rubrics.client, teacher.username)
-    existing = await store.get(payload.run_id)
-    if existing:
-        if existing.request_snapshot != payload or existing.rubric_snapshot.rubricId != versions[0].rubricId:
-            raise HTTPException(409, "This run ID is already in use.")
-        return existing.summary()
-
-    async with httpx.AsyncClient(timeout=45.0) as client:
-        try:
-            provider = create_evaluation_provider(client)
-        except ValueError as exc:
-            raise HTTPException(503, str(exc)) from exc
-        return await start_evaluation(store, Evaluator(provider), payload, versions[0])
+    return await enqueue_evaluation(store, payload, versions[0])
 
 
 @router.get("/{run_id}", response_model=EvaluationRun)
