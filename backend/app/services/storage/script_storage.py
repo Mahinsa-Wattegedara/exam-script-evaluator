@@ -20,7 +20,7 @@ from app.schemas.script_storage import (
     StorageSummaryResponse,
     StoredImageResponse,
 )
-from app.services.structured_extractor import _resolve_env_var
+from app.services.ocr.structured_extractor import _resolve_env_var
 
 BUCKET = "exam-scripts-masked"
 MAX_BYTES = 10 * 1024 * 1024

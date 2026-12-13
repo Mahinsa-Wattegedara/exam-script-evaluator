@@ -41,18 +41,18 @@ from app.schemas.module1 import (
     StructuredOcrResponse,
 )
 from app.schemas.module2 import RubricDraftRequest, RubricDraftResponse, RubricSourcePreview
-from app.services.crypto_service import verify_session_jwt
-from app.services.agent_demo import (
+from app.services.auth.crypto_service import verify_session_jwt
+from app.services.agents.agent_demo import (
     AgentDemoConfigurationError,
     build_simulation_result,
     run_acl_exchange,
 )
-from app.services.agent_demo_store import AgentDemoStore, SupabaseStorageError
-from app.services.rubric_agent import create_rubric_draft, preview_rubric_scan
-from app.services.marking_scheme_source import save_marking_scheme_source
-from app.services.rubric_review import RubricReviewCheck, RubricReviewStatus, review_configured, review_progress, start_review
-from app.services.rubric_validation import RubricImportError
-from app.services.supabase_auth import (
+from app.services.agents.agent_demo_store import AgentDemoStore, SupabaseStorageError
+from app.services.rubric.rubric_agent import create_rubric_draft, preview_rubric_scan
+from app.services.rubric.marking_scheme_source import save_marking_scheme_source
+from app.services.rubric.rubric_review import RubricReviewCheck, RubricReviewStatus, review_configured, review_progress, start_review
+from app.services.rubric.rubric_validation import RubricImportError
+from app.services.auth.supabase_auth import (
     authenticate_with_supabase,
     complete_password_reset,
     delete_teacher_in_supabase,
@@ -315,8 +315,8 @@ async def run_agent_demo(
     dependencies=[Depends(require_teacher)],
 )
 async def extract_structured_endpoint(payload: StructuredOcrRequest) -> StructuredOcrResponse:
-    from app.services.ocr_providers import resolve_default_ocr_model_name
-    from app.services.structured_extractor import (
+    from app.services.ocr.providers import resolve_default_ocr_model_name
+    from app.services.ocr.structured_extractor import (
         extract_structured_from_pages,
         extract_structured_from_regions,
     )

@@ -3,7 +3,7 @@ import httpx
 from fastapi import HTTPException
 
 from app.schemas.approved_rubric import ApprovedRubricResponse, ApproveRubricRequest, ArchiveMarkingSchemeResponse
-from app.services.structured_extractor import _resolve_env_var
+from app.services.ocr.structured_extractor import _resolve_env_var
 
 
 class ApprovedRubricRepository:

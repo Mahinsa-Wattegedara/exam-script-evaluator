@@ -17,7 +17,7 @@ from app.schemas.module1 import (
     StructuredQuestionResultSchema,
     StructuredRegionPayload,
 )
-from app.services.ocr_providers import (
+from app.services.ocr.providers import (
     DEFAULT_GEMINI_MODEL,
     GeminiVisionAdapter,
     OcrImageInput,

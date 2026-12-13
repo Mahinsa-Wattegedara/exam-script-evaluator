@@ -11,8 +11,8 @@ from PIL import Image
 from app.main import app
 from app.schemas.auth import SessionUserSchema
 from app.schemas.module1 import ScriptPageImagePayload, StructuredRegionPayload
-from app.services.crypto_service import sign_session_jwt
-from app.services.ocr_providers import (
+from app.services.auth.crypto_service import sign_session_jwt
+from app.services.ocr.providers import (
     AnthropicVisionAdapter,
     GeminiVisionAdapter,
     OcrExtractionResult,
@@ -21,7 +21,7 @@ from app.services.ocr_providers import (
     VisionOcrProvider,
     create_ocr_provider,
 )
-from app.services.structured_extractor import (
+from app.services.ocr.structured_extractor import (
     extract_structured_from_pages,
     extract_structured_from_regions,
 )
@@ -59,22 +59,22 @@ class MockOcrStrategy:
 
 class OcrProviderArchitectureTests(unittest.IsolatedAsyncioTestCase):
     def test_factory_selects_provider_from_env_and_rejects_unknown(self):
-        with patch("app.services.ocr_providers.factory.resolve_env_var", return_value="gemini"):
+        with patch("app.services.ocr.providers.factory.resolve_env_var", return_value="gemini"):
             p = create_ocr_provider()
             self.assertIsInstance(p, GeminiVisionAdapter)
             self.assertIsInstance(p, VisionOcrProvider)
 
-        with patch("app.services.ocr_providers.factory.resolve_env_var", return_value="anthropic"):
+        with patch("app.services.ocr.providers.factory.resolve_env_var", return_value="anthropic"):
             p = create_ocr_provider()
             self.assertIsInstance(p, AnthropicVisionAdapter)
             self.assertIsInstance(p, VisionOcrProvider)
 
-        with patch("app.services.ocr_providers.factory.resolve_env_var", return_value="openai"):
+        with patch("app.services.ocr.providers.factory.resolve_env_var", return_value="openai"):
             p = create_ocr_provider()
             self.assertIsInstance(p, OpenAiCompatibleVisionAdapter)
             self.assertEqual(p.provider_name, "openai")
 
-        with patch("app.services.ocr_providers.factory.resolve_env_var", return_value="ollama"):
+        with patch("app.services.ocr.providers.factory.resolve_env_var", return_value="ollama"):
             p = create_ocr_provider()
             self.assertIsInstance(p, OpenAiCompatibleVisionAdapter)
             self.assertEqual(p.provider_name, "ollama")
@@ -238,10 +238,10 @@ class OcrProviderArchitectureTests(unittest.IsolatedAsyncioTestCase):
                 "ANTHROPIC_OCR_MODEL": "claude-sonnet-4-5",
             },
         ), patch(
-            "app.services.supabase_auth.verify_active_session_user",
+            "app.services.auth.supabase_auth.verify_active_session_user",
             side_effect=_active_user,
         ), patch(
-            "app.services.structured_extractor.httpx.AsyncClient",
+            "app.services.ocr.structured_extractor.httpx.AsyncClient",
             side_effect=lambda *args, **kwargs: real_async_client(transport=httpx.MockTransport(anthropic_handler)),
         ):
             teacher_tok = sign_session_jwt(SessionUserSchema(username="teacher.01", displayName="Teacher", role="TEACHER"))

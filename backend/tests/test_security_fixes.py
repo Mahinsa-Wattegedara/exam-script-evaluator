@@ -7,9 +7,9 @@ import httpx
 
 from app.main import app
 from app.schemas.auth import RegisterRequestSchema, SessionUserSchema
-from app.services.crypto_service import encrypt_aes256, hash_password, sign_session_jwt
-from app.services.script_storage import BUCKET
-from app.services.supabase_auth import (
+from app.services.auth.crypto_service import encrypt_aes256, hash_password, sign_session_jwt
+from app.services.storage.script_storage import BUCKET
+from app.services.auth.supabase_auth import (
     GENERIC_RESET_MESSAGE,
     authenticate_with_supabase,
     register_user_in_supabase,
@@ -81,7 +81,7 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
         transport = httpx.MockTransport(handler)
         return (
             patch(
-                "app.services.supabase_auth.httpx.AsyncClient",
+                "app.services.auth.supabase_auth.httpx.AsyncClient",
                 side_effect=lambda *args, **kwargs: real_async_client(transport=transport),
             ),
             created_users,
@@ -429,7 +429,7 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
         }
 
         with patch(
-            "app.services.supabase_auth.httpx.AsyncClient",
+            "app.services.auth.supabase_auth.httpx.AsyncClient",
             side_effect=lambda *args, **kwargs: real_async_client(transport=transport),
         ), patch(
             "app.routes.script_storage.httpx.AsyncClient",
@@ -498,10 +498,10 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
         real_async_client = httpx.AsyncClient
         transport = httpx.MockTransport(permissive_handler)
         with patch(
-            "app.services.supabase_auth.httpx.AsyncClient",
+            "app.services.auth.supabase_auth.httpx.AsyncClient",
             side_effect=lambda *args, **kwargs: real_async_client(transport=transport),
         ), patch(
-            "app.services.supabase_auth.send_password_reset_email",
+            "app.services.auth.supabase_auth.send_password_reset_email",
             new_callable=AsyncMock,
         ) as mock_send_email:
             for wild, expected_enc in (("%", "%5C%25"), ("_", "%5C_"), ("a\\b", "a%5C%5Cb")):
@@ -619,7 +619,7 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
         teacher_tok = sign_session_jwt(SessionUserSchema(username="teacher.01", displayName="Teacher 01", role="TEACHER"))
 
         with patch(
-            "app.services.supabase_auth.httpx.AsyncClient",
+            "app.services.auth.supabase_auth.httpx.AsyncClient",
             side_effect=lambda *args, **kwargs: real_async_client(transport=transport),
         ):
             # 2. Forgot password is rejected for non-demo TEACHER accounts
@@ -689,7 +689,7 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
         real_async_client = httpx.AsyncClient
         transport = httpx.MockTransport(handler)
         with patch(
-            "app.services.supabase_auth.httpx.AsyncClient",
+            "app.services.auth.supabase_auth.httpx.AsyncClient",
             side_effect=lambda *args, **kwargs: real_async_client(transport=transport),
         ):
             ok, user, token, err = await authenticate_with_supabase("admin", "Admin@123", "TEACHER")

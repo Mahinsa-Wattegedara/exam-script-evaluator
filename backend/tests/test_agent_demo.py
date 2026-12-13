@@ -10,7 +10,7 @@ from spade.message import Message
 from app.main import app
 from app.schemas.agent_demo import AgentDemoRequest, FipaAclMessage
 from app.schemas.auth import SessionUserSchema
-from app.services.agent_demo import (
+from app.services.agents.agent_demo import (
     AgentDemoConfigurationError,
     _install_builder_metadata,
     _message_payload,

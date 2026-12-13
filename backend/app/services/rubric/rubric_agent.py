@@ -11,8 +11,8 @@ from langgraph.runtime import Runtime
 from langgraph.types import Send
 
 from app.schemas.module2 import DraftQuestion, DraftSubquestion, RubricDraftRequest, RubricDraftResponse, RubricQualityWarning
-from app.services.rubric_draft import UNREADABLE_SCAN, RubricCandidate, generate_rubric_candidate, read_rubric_source
-from app.services.rubric_validation import (
+from app.services.rubric.rubric_draft import UNREADABLE_SCAN, RubricCandidate, generate_rubric_candidate, read_rubric_source
+from app.services.rubric.rubric_validation import (
     OPTIONAL_QUESTIONS,
     InsufficientRubricSource,
     MarkedQuestion,

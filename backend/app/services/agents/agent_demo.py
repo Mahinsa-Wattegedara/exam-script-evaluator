@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Awaitable, Callable, Literal
 
+
 from spade.agent import Agent
 from spade.behaviour import OneShotBehaviour
 from spade.container import Container
@@ -20,7 +21,7 @@ from app.schemas.agent_demo import (
     SimulationSummary,
     TokenTotals,
 )
-from app.services.agent_demo_store import AgentDemoStore
+from app.services.agents.agent_demo_store import AgentDemoStore
 
 
 @dataclass(frozen=True)

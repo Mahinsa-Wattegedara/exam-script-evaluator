@@ -10,8 +10,8 @@ import jwt
 
 from app.main import app
 from app.schemas.auth import RegisterRequestSchema, SessionUserSchema
-from app.services.email_service import resolve_reset_base_url
-from app.services.crypto_service import (
+from app.services.auth.email_service import resolve_reset_base_url
+from app.services.auth.crypto_service import (
     _get_jwt_secret,
     hash_password,
     sign_password_reset_token,
@@ -20,7 +20,7 @@ from app.services.crypto_service import (
     verify_password_reset_token,
     verify_session_jwt,
 )
-from app.services.supabase_auth import authenticate_with_supabase, register_user_in_supabase
+from app.services.auth.supabase_auth import authenticate_with_supabase, register_user_in_supabase
 
 
 class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
@@ -90,8 +90,8 @@ class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
                 sent_calls.append(url)
                 return httpx.Response(200, json={"id": "msg-1"})
 
-        with patch("app.services.supabase_auth.httpx.AsyncClient", FakeAsyncClient), patch(
-            "app.services.email_service.httpx.AsyncClient", FakeAsyncClient
+        with patch("app.services.auth.supabase_auth.httpx.AsyncClient", FakeAsyncClient), patch(
+            "app.services.auth.email_service.httpx.AsyncClient", FakeAsyncClient
         ):
             res = await self.client.post(
                 "/api/v1/auth/forgot-password",
@@ -144,9 +144,9 @@ class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
                 email_payloads.append(kwargs.get("json"))
                 return httpx.Response(200, json={"id": "resend-email-1"})
 
-        with patch("app.services.supabase_auth.httpx.AsyncClient", FakeHttpClient), patch(
-            "app.services.email_service.httpx.AsyncClient", FakeHttpClient
-        ), patch("app.services.email_service._resolve_env_var", side_effect=lambda k, d="": {
+        with patch("app.services.auth.supabase_auth.httpx.AsyncClient", FakeHttpClient), patch(
+            "app.services.auth.email_service.httpx.AsyncClient", FakeHttpClient
+        ), patch("app.services.auth.email_service._resolve_env_var", side_effect=lambda k, d="": {
             "RESEND_API_KEY": "re_test_dummy_key",
             "FRONTEND_URL": "https://scriptx-demo.vercel.app",
         }.get(k, d)):
@@ -182,7 +182,7 @@ class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
     def test_reset_base_url_ignores_dashboard_and_strips_paths(self):
         # 1. Vercel dashboard URL in FRONTEND_URL is ignored; falls back to allowlisted client_origin
         with patch(
-            "app.services.email_service._resolve_env_var",
+            "app.services.auth.email_service._resolve_env_var",
             side_effect=lambda name: (
                 "https://vercel.com/alfredjoejrs-projects/exam-script-evaluator/7WdDrthd9icYd3NFJY8CWxMWA844"
                 if name == "FRONTEND_URL"
@@ -196,7 +196,7 @@ class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
 
         # 2. Path/query on FRONTEND_URL is stripped to origin-only
         with patch(
-            "app.services.email_service._resolve_env_var",
+            "app.services.auth.email_service._resolve_env_var",
             side_effect=lambda name: "https://exam-script-evaluator.vercel.app/login" if name == "FRONTEND_URL" else "",
         ):
             self.assertEqual(
@@ -205,7 +205,7 @@ class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
             )
 
         # 3. Untrusted client_origin is rejected when no env override exists
-        with patch("app.services.email_service._resolve_env_var", return_value=""):
+        with patch("app.services.auth.email_service._resolve_env_var", return_value=""):
             self.assertEqual(
                 resolve_reset_base_url("https://evil.example.com"),
                 "http://localhost:3000",
@@ -265,7 +265,7 @@ class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
                 user_row["password_hash"] = body["password_hash"]
                 return httpx.Response(200, json=[dict(user_row)])
 
-        with patch("app.services.supabase_auth.httpx.AsyncClient", ConcurrentFakeHttpClient):
+        with patch("app.services.auth.supabase_auth.httpx.AsyncClient", ConcurrentFakeHttpClient):
             res1, res2 = await asyncio.gather(
                 self.client.post(
                     "/api/v1/auth/reset-password",
@@ -346,7 +346,7 @@ class PasswordResetTests(unittest.IsolatedAsyncioTestCase):
                             ],
                         )
 
-                with patch("app.services.supabase_auth.httpx.AsyncClient", ActiveLoginClient):
+                with patch("app.services.auth.supabase_auth.httpx.AsyncClient", ActiveLoginClient):
                     ok_l, u_l, t_l, err_l = await authenticate_with_supabase("alice.teacher", "Pass!123", "TEACHER")
                 self.assertFalse(ok_l)
                 self.assertIsNone(u_l)
