@@ -14,7 +14,8 @@ from app.schemas.auth import SessionUserSchema
 from app.schemas.evaluation import DisputePacket, StartEvaluation
 from app.services.rubric.approved_rubrics import ApprovedRubricRepository
 from app.services.evaluation_providers import create_evaluation_provider
-from app.services.evaluation_runs import EvaluationRunStore, revise_evaluation, start_evaluation
+from app.services.evaluation_runs import EvaluationRunStore, enqueue_evaluation, revise_evaluation
+from app.services.evaluation_worker import process_next_evaluation
 from app.services.evaluators import Evaluator
 from test_answer_ready_contract import sample_contract
 from test_rubric_draft import draft
@@ -39,6 +40,7 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.db.aclose)
         self.addAsyncCleanup(self.model_client.aclose)
         self.store = EvaluationRunStore(self.db, "teacher-one")
+        self.worker_store = EvaluationRunStore(self.db)
         settings = {"EVALUATOR_PROVIDER": "gemini", "GEMINI_API_KEY": "test-key"}
         with patch("app.services.evaluation_providers.resolve_env_var",
                    side_effect=lambda name, default="": settings.get(name, default)):
@@ -59,14 +61,27 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
                 "rubric_id": self.rubric.rubricId, "version": 1, "approved_at": "2026-10-01T00:00:00Z",
                 "approved_by_username": "teacher-one", "approved_snapshot": self.rubric.question.model_dump(),
             }])
+        if path.endswith("/rpc/claim_module2_evaluation"):
+            if not self.row or self.row["queue_status"] != "QUEUED":
+                return httpx.Response(200, json=[])
+            self.row.update(queue_status="RUNNING", claim_id=json.loads(request.content)["p_claim_id"])
+            return httpx.Response(200, json=[self.row])
         self.assertTrue(path.endswith("/module2_evaluation_runs"))
         if request.method == "POST":
             if self.row is not None:
                 return httpx.Response(201, json=[])
             self.row = {
                 **json.loads(request.content), "created_at": "2026-10-01T00:00:00Z",
-                "initial": None, "revision_packets": None, "revision": None,
+                "initial": None, "revision_packets": None, "revision": None, "queue_failure": None,
             }
+        elif request.method == "PATCH" and "claim_id" in request.url.params:
+            self.assertEqual(request.url.params["claim_id"], "eq." + self.row["claim_id"])
+            self.assertEqual(request.url.params["queue_status"], "eq.RUNNING")
+            self.assertEqual(request.url.params["initial"], "is.null")
+            changes = json.loads(request.content)
+            if "initial" in changes:
+                self.assertEqual(len(changes["initial"]), 2)
+            self.row.update(changes)
         elif self.row is None or request.url.params["teacher_username"] != "eq." + self.row["teacher_username"]:
             return httpx.Response(200, json=[])
         elif request.method == "PATCH":
@@ -109,6 +124,7 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
             else:
                 result = {"decision": "RETAINED", "reason": "The evidence supports the initial judgment."}
         else:
+            self.assertEqual(self.row["queue_status"], "RUNNING")
             self.assertIsNone(self.row["initial"])
             self.assertIn("covers each criterion" if role_a else "claims and omissions", system)
             items = []
@@ -131,10 +147,9 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
             ]}}],
         })
 
-    async def test_teacher_api_commits_isolated_roles_and_replays_the_same_run(self):
+    async def test_teacher_api_queues_job_and_worker_commits_isolated_roles(self):
         with (
             patch("app.services.rubric.approved_rubrics._resolve_env_var", return_value="https://database.example"),
-            patch("app.routes.evaluations.create_evaluation_provider", return_value=self.provider),
             patch.dict(app.dependency_overrides, {
                 require_teacher: lambda: SessionUserSchema(username="teacher-one", displayName="Teacher", role="TEACHER"),
                 repository: lambda: ApprovedRubricRepository(self.db),
@@ -144,12 +159,17 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
                 url = "/api/v1/module2/evaluations"
                 payload = self.request.model_dump(mode="json")
                 response = await client.post(url, json=payload)
-                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.status_code, 202, response.text)
+                self.assertEqual(response.json()["status"], "QUEUED")
+                self.assertIsNone(response.json()["initial"])
                 again = await client.post(url, json=payload)
+                self.assertEqual(again.json(), response.json())
+                self.assertEqual(self.model_calls, [])
+                self.assertTrue(await process_next_evaluation(self.worker_store, self.evaluator))
+                self.assertFalse(await process_next_evaluation(self.worker_store, self.evaluator))
                 fetched = await client.get(f"{url}/{self.request.run_id}")
-        run = response.json()
-        self.assertEqual(again.json(), run)
-        self.assertEqual(fetched.json(), run)
+        run = fetched.json()
+        self.assertEqual(run["status"], "COMPLETED")
         self.assertEqual([item["role"] for item in run["initial"]], ["A", "B"])
         self.assertEqual(len(self.model_calls), 2)
         self.assertEqual(self.model_calls[0], self.model_calls[1])
@@ -162,7 +182,11 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_evidence_retries_once_then_records_failure_with_no_mark(self):
         self.invalid_a = True
-        run = await start_evaluation(self.store, self.evaluator, self.request, self.rubric)
+        await enqueue_evaluation(self.store, self.request, self.rubric)
+        await process_next_evaluation(self.worker_store, self.evaluator)
+        run = (await self.store.get(self.request.run_id)).summary()
+        self.assertEqual(run.status, "FAILED")
+        self.assertEqual(run.failure_reason, "EVALUATOR_FAILED")
         a, b = run.initial
         self.assertIsNone(a.judgment)
         self.assertEqual(a.failure_reason, "INVALID_JUDGMENT")
@@ -172,12 +196,14 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
     async def test_unapproved_answer_is_rejected_before_any_model_call(self):
         self.request.answer.approval_status = "PENDING"
         with self.assertRaises(HTTPException) as error:
-            await start_evaluation(self.store, self.evaluator, self.request, self.rubric)
+            await enqueue_evaluation(self.store, self.request, self.rubric)
         self.assertEqual(error.exception.status_code, 422)
         self.assertEqual(self.model_calls, [])
 
     async def test_revision_is_score_masked_and_cannot_repeat(self):
-        initial = await start_evaluation(self.store, self.evaluator, self.request, self.rubric)
+        await enqueue_evaluation(self.store, self.request, self.rubric)
+        await process_next_evaluation(self.worker_store, self.evaluator)
+        initial = (await self.store.get(self.request.run_id)).summary()
         criterion = self.rubric.question.criteria[0].id
         common = {
             "run_id": initial.run_id, "assessment_id": initial.assessment_id, "question_id": initial.question_id,

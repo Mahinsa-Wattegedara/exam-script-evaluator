@@ -14,6 +14,8 @@ MarkIncrement = Literal["0.5", "1"]
 ShortText = Annotated[StrictStr, Field(min_length=1, max_length=600)]
 Mark = Annotated[Decimal, Field(ge=0, le=999.99, allow_inf_nan=False, decimal_places=2)]
 FailureReason = Literal["INVALID_JUDGMENT", "MODEL_UNAVAILABLE", "MODEL_REQUEST_REJECTED"]
+QueueStatus = Literal["QUEUED", "RUNNING", "COMPLETED", "FAILED"]
+QueueFailure = Literal["EVALUATOR_FAILED", "WORKER_INTERRUPTED", "WORKER_ERROR", "WORKER_TIMEOUT"]
 
 
 class EvaluationSchema(BaseModel):
@@ -101,6 +103,8 @@ class EvaluationRun(EvaluationSchema):
     rubric_version: int
     mark_increment: MarkIncrement
     created_at: datetime
+    status: QueueStatus
+    failure_reason: QueueFailure | None
     initial: tuple[EvaluatorOutcome, EvaluatorOutcome] | None
     revision_started: bool
     revision: tuple[EvaluatorOutcome, EvaluatorOutcome] | None
