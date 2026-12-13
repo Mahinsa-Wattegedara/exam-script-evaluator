@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { PageImage, RegionCrop } from "@/components/PageImage";
+import { PageImage, RegionCrop } from "@/components/scripts/PageImage";
 import {
   Alert,
   ApprovalBadge,
@@ -16,7 +16,7 @@ import {
   RoutingBadge,
   flagMeta,
   fmtTime,
-} from "@/components/ui";
+} from "@/components/shared/ui";
 import { LOW_CONFIDENCE, activeVersion, regionsForAnswer, unresolvedFlags } from "@/lib/logic";
 import { useStore } from "@/lib/store";
 

@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { Badge, Card, MaskBadge, PageHeader, Stepper } from "@/components/ui";
+import { Badge, Card, MaskBadge, PageHeader, Stepper } from "@/components/shared/ui";
 import { STAGES, orderedImages, scriptStage, scriptStatus } from "@/lib/logic";
 import { useStore } from "@/lib/store";
 

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Alert, ApprovalBadge, Badge, Button, Card, CardHeader, PageHeader, RoutingBadge } from "@/components/ui";
+import { Alert, ApprovalBadge, Badge, Button, Card, CardHeader, PageHeader, RoutingBadge } from "@/components/shared/ui";
 import { activeVersion, buildAnswerReady } from "@/lib/logic";
 import { useStore } from "@/lib/store";
 

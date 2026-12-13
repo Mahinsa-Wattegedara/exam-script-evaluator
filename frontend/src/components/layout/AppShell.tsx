@@ -2,9 +2,9 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { LandingPage } from "@/components/LandingPage";
-import { LoginView } from "@/components/LoginView";
-import { Alert, Button } from "@/components/ui";
+import { LandingPage } from "@/components/landing/LandingPage";
+import { LoginView } from "@/components/auth/LoginView";
+import { Alert, Button } from "@/components/shared/ui";
 import { useStore } from "@/lib/store";
 
 const TEACHER_NAV = [

@@ -1,8 +1,8 @@
 "use client";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { RubricSubquestionEditor } from "@/components/rubric-subquestion";
-import { Alert, Badge, Button, Card, Modal } from "@/components/ui";
+import { RubricSubquestionEditor } from "@/components/rubric/rubric-subquestion";
+import { Alert, Badge, Button, Card, Modal } from "@/components/shared/ui";
 import { hasMarkingScheme, isPlaceholderPrompt, questionRemovalBlock, sanitizeCriterionDescription, useStore } from "@/lib/store";
 import { archiveMarkingScheme } from "@/lib/approved-rubrics";
 import { parseMarkingScheme } from "@/lib/marking-scheme-import";

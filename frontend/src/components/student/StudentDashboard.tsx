@@ -1,8 +1,8 @@
 "use client";
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { RegionCrop } from "@/components/PageImage";
-import { Badge, Button, Card } from "@/components/ui";
+import { RegionCrop } from "@/components/scripts/PageImage";
+import { Badge, Button, Card } from "@/components/shared/ui";
 import { activeVersion } from "@/lib/logic";
 import { useStore } from "@/lib/store";
 import type { AnswerRegion, ScriptImage, StudentQuestionResult, TextSpan } from "@/lib/types";
