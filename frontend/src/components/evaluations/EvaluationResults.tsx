@@ -9,6 +9,12 @@ const FAILURES: Record<string, string> = {
   MODEL_UNAVAILABLE: "The model did not respond successfully after retrying.",
   MODEL_REQUEST_REJECTED: "The model provider rejected the request.",
 };
+const QUEUE_FAILURES: Record<NonNullable<EvaluationRun["failure_reason"]>, string> = {
+  EVALUATOR_FAILED: "At least one evaluator could not return a valid judgment.",
+  WORKER_INTERRUPTED: "The grading worker stopped before saving both judgments.",
+  WORKER_ERROR: "The grading worker could not finish this run.",
+  WORKER_TIMEOUT: "The grading worker reached its time limit.",
+};
 
 function JudgmentCell({ row, evidence }: { row?: CriterionJudgment; evidence: Map<string, string> }) {
   if (!row) return <span className="text-muted">No judgment</span>;
@@ -134,9 +140,12 @@ export function EvaluationResults({ run, answer, rubric, busy, onRefresh }: {
         />
         <p className="break-all px-5 py-3 text-xs text-muted">Run ID <span className="font-mono">{run.run_id}</span></p>
       </Card>
-      {run.initial
-        ? <Round title="Initial judgments" outcomes={run.initial} rubric={exactRubric} evidence={evidence} />
-        : <Alert tone="blue" title="Waiting for judgments">Refresh to check whether both evaluators have finished.</Alert>}
+      {run.status === "QUEUED" && <div role="status"><Alert tone="blue" title="Queued">Waiting for the grading worker.</Alert></div>}
+      {run.status === "RUNNING" && <div role="status"><Alert tone="blue" title="Grading in progress">Both evaluators are working on this answer.</Alert></div>}
+      {run.status === "FAILED" && <Alert tone="red" title="Evaluation incomplete">
+        {run.failure_reason ? QUEUE_FAILURES[run.failure_reason] : "The run could not finish."}
+      </Alert>}
+      {run.initial && <Round title="Initial judgments" outcomes={run.initial} rubric={exactRubric} evidence={evidence} />}
       {run.revision && <Round title="Revised judgments" outcomes={run.revision} rubric={exactRubric} evidence={evidence} />}
       {run.revision_started && !run.revision && <Alert tone="blue" title="Revision in progress">Refresh to check for the revised judgments.</Alert>}
     </div>

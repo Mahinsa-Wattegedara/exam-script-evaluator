@@ -1,8 +1,6 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
-export const maxDuration = 150;
-
 async function forward(request: Request, runId?: string) {
   const token = (await cookies()).get("ese_session_jwt")?.value;
   if (!token) {
@@ -17,7 +15,7 @@ async function forward(request: Request, runId?: string) {
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body,
       cache: "no-store",
-      signal: AbortSignal.timeout(runId ? 35000 : 135000),
+      signal: AbortSignal.timeout(35000),
     });
     const data = await response.json().catch(() => ({ detail: "The evaluation service returned an unreadable response." }));
     return NextResponse.json(data, { status: response.status, headers: { "Cache-Control": "no-store" } });
