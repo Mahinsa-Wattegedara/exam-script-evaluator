@@ -1,4 +1,4 @@
-"""OpenAI / OpenRouter / Local Ollama Vision adapter implementing VisionOcrProvider."""
+"""OpenAI and local Ollama vision adapter implementing VisionOcrProvider."""
 from typing import Any
 
 import httpx
@@ -31,8 +31,6 @@ class OpenAiCompatibleVisionAdapter:
         self._require_api_key = require_api_key
         if api_key is not None:
             self._api_key = api_key
-        elif provider_name == "openrouter":
-            self._api_key = resolve_env_var("OPENROUTER_API_KEY", "") or resolve_env_var("OPENAI_OCR_API_KEY", "")
         else:
             self._api_key = resolve_env_var("OPENAI_OCR_API_KEY", "") or resolve_env_var("OPENAI_API_KEY", "")
 

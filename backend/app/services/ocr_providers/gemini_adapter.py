@@ -4,6 +4,7 @@ from typing import Any
 
 import httpx
 
+from app.services.gemini_api import candidate_text, generate_content
 from app.services.ocr_providers.base import (
     OcrExtractionResult,
     OcrImageInput,
@@ -52,7 +53,6 @@ class GeminiVisionAdapter:
         active_model = self.default_model
         for idx_m, cand in enumerate(candidate_models):
             active_model = cand
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent?key={self._api_key}"
             gen_config: dict[str, Any] = {"temperature": 0.0, "topK": 1, "seed": 42}
             if cand.startswith("gemini-"):
                 gen_config["responseMimeType"] = "application/json"
@@ -61,9 +61,9 @@ class GeminiVisionAdapter:
 
             attempts = 2 if idx_m == 0 else 1
             for attempt in range(attempts):
-                resp = await client.post(
-                    url,
-                    json={"contents": [{"parts": parts}], "generationConfig": gen_config},
+                resp = await generate_content(
+                    client, self._api_key, cand,
+                    {"contents": [{"parts": parts}], "generationConfig": gen_config},
                 )
                 if resp.status_code != 503:
                     break
@@ -81,12 +81,7 @@ class GeminiVisionAdapter:
             raise RuntimeError(f"Vision OCR HTTP {code}: {detail}")
 
         data = resp.json()
-        raw_json_text = (
-            data.get("candidates", [{}])[0]
-            .get("content", {})
-            .get("parts", [{}])[0]
-            .get("text", "")
-        )
+        raw_json_text = candidate_text(data)
         if not raw_json_text:
             raise RuntimeError("Empty response returned by Vision OCR model")
 
