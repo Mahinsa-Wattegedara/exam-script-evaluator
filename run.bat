@@ -10,8 +10,10 @@ echo ==========================================================
 echo [*] Launching FastAPI Backend on http://127.0.0.1:8000 ...
 if exist "backend\.venv\Scripts\python.exe" (
     start "ExamEvaluator - Backend (Port 8000)" cmd /k "cd /d "%~dp0backend" && .venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000"
+    start "ExamEvaluator - Evaluation Worker" /min cmd /k "cd /d "%~dp0backend" && .venv\Scripts\python.exe -m app.services.evaluation_worker"
 ) else (
     start "ExamEvaluator - Backend (Port 8000)" cmd /k "cd /d "%~dp0backend" && python -m uvicorn app.main:app --reload --port 8000"
+    start "ExamEvaluator - Evaluation Worker" /min cmd /k "cd /d "%~dp0backend" && python -m app.services.evaluation_worker"
 )
 
 :: 2. Launch Frontend (Port 3000)
@@ -20,7 +22,7 @@ start "ExamEvaluator - Frontend (Port 3000)" cmd /k "cd /d "%~dp0frontend" && np
 
 :: 3. Wait and open browser
 echo.
-echo [OK] Both services launched in separate windows!
+echo [OK] Frontend, backend, and evaluation worker launched!
 echo     - Frontend:  http://localhost:3000
 echo     - Backend:   http://127.0.0.1:8000
 echo     - API Docs:  http://127.0.0.1:8000/docs
