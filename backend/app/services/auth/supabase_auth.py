@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from fastapi import HTTPException
 import httpx
 from app.schemas.auth import RegisterRequestSchema, SessionUserSchema, UserRole
-from app.services.crypto_service import (
+from app.services.auth.crypto_service import (
     _get_jwt_secret,
     decrypt_aes256,
     encrypt_aes256,
@@ -21,7 +21,7 @@ from app.services.crypto_service import (
     verify_password_reset_token,
     verify_session_jwt,
 )
-from app.services.email_service import resolve_reset_base_url, send_password_reset_email
+from app.services.auth.email_service import resolve_reset_base_url, send_password_reset_email
 
 PROTECTED_DEMO_USERNAMES = {"dr.silva", "245001k", "245017p", "admin"}
 GENERIC_RESET_MESSAGE = (
@@ -124,12 +124,7 @@ async def authenticate_with_supabase(
 
     actual_role = row.get("role")
     if actual_role != expected_role:
-        return (
-            False,
-            None,
-            None,
-            f"Account '{row.get('username')}' belongs to role {actual_role}, not {expected_role}.",
-        )
+        return False, None, None, "Invalid username or password."
 
     student_id: str | None = None
     pseudonymous_code: str | None = None

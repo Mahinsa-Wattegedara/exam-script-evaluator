@@ -8,8 +8,8 @@ from app.schemas.approved_rubric import (
     ApprovedRubricResponse, ApproveRubricRequest, ArchiveMarkingSchemeRequest, ArchiveMarkingSchemeResponse,
 )
 from app.schemas.auth import SessionUserSchema
-from app.services.approved_rubrics import ApprovedRubricRepository
-from app.services.supabase_auth import validate_session_token
+from app.services.rubric.approved_rubrics import ApprovedRubricRepository
+from app.services.auth.supabase_auth import validate_session_token
 
 router = APIRouter(prefix="/api/v1/module2/assessments", tags=["Approved rubrics"])
 bearer = HTTPBearer(auto_error=False)

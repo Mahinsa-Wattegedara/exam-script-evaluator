@@ -12,8 +12,8 @@ from app.main import app
 from app.routes.script_storage import storage_repository
 from app.schemas.auth import SessionUserSchema
 from app.schemas.script_storage import PURGE_CONFIRMATION
-from app.services.crypto_service import sign_session_jwt
-from app.services.script_storage import BUCKET, ScriptStorageRepository
+from app.services.auth.crypto_service import sign_session_jwt
+from app.services.storage.script_storage import BUCKET, ScriptStorageRepository
 
 
 def _sample_jpeg_b64() -> str:
@@ -27,13 +27,13 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
         self.env = patch.dict(os.environ, {"AUTH_JWT_SECRET": "test-only-storage-signing-secret-at-least-32-bytes"})
         self.env.start()
         self.config = patch(
-            "app.services.script_storage._resolve_env_var",
+            "app.services.storage.script_storage._resolve_env_var",
             side_effect=lambda key: "https://storage.example" if key == "SUPABASE_URL" else "test-service-key",
         )
         self.config.start()
         async def _active_user(user):
             return True, user, 200, None
-        self.active_auth = patch("app.services.supabase_auth.verify_active_session_user", side_effect=_active_user)
+        self.active_auth = patch("app.services.auth.supabase_auth.verify_active_session_user", side_effect=_active_user)
         self.active_auth.start()
         self.objects: dict[str, bytes] = {}
         self.index_rows: dict[str, dict] = {}

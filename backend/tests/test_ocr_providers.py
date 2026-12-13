@@ -11,8 +11,8 @@ from PIL import Image
 from app.main import app
 from app.schemas.auth import SessionUserSchema
 from app.schemas.module1 import ScriptPageImagePayload, StructuredRegionPayload
-from app.services.crypto_service import sign_session_jwt
-from app.services.ocr_providers import (
+from app.services.auth.crypto_service import sign_session_jwt
+from app.services.ocr.providers import (
     AnthropicVisionAdapter,
     GeminiVisionAdapter,
     OcrExtractionResult,
@@ -21,7 +21,7 @@ from app.services.ocr_providers import (
     VisionOcrProvider,
     create_ocr_provider,
 )
-from app.services.structured_extractor import (
+from app.services.ocr.structured_extractor import (
     extract_structured_from_pages,
     extract_structured_from_regions,
 )
@@ -42,6 +42,7 @@ class MockOcrStrategy:
     def __init__(self, response_json: dict) -> None:
         self.response_json = response_json
         self.received_images: list[OcrImageInput] = []
+        self.received_thinking_level: str | None = None
 
     async def extract_json(
         self,
@@ -50,29 +51,30 @@ class MockOcrStrategy:
         images: list[OcrImageInput],
         thinking_level: str | None = None,
     ) -> OcrExtractionResult:
-        del client, prompt, thinking_level
+        del client, prompt
         self.received_images = images
+        self.received_thinking_level = thinking_level
         return OcrExtractionResult(model_used=self.default_model, parsed_json=self.response_json)
 
 
 class OcrProviderArchitectureTests(unittest.IsolatedAsyncioTestCase):
     def test_factory_selects_provider_from_env_and_rejects_unknown(self):
-        with patch("app.services.ocr_providers.factory.resolve_env_var", return_value="gemini"):
+        with patch("app.services.ocr.providers.factory.resolve_env_var", return_value="gemini"):
             p = create_ocr_provider()
             self.assertIsInstance(p, GeminiVisionAdapter)
             self.assertIsInstance(p, VisionOcrProvider)
 
-        with patch("app.services.ocr_providers.factory.resolve_env_var", return_value="anthropic"):
+        with patch("app.services.ocr.providers.factory.resolve_env_var", return_value="anthropic"):
             p = create_ocr_provider()
             self.assertIsInstance(p, AnthropicVisionAdapter)
             self.assertIsInstance(p, VisionOcrProvider)
 
-        with patch("app.services.ocr_providers.factory.resolve_env_var", return_value="openai"):
+        with patch("app.services.ocr.providers.factory.resolve_env_var", return_value="openai"):
             p = create_ocr_provider()
             self.assertIsInstance(p, OpenAiCompatibleVisionAdapter)
             self.assertEqual(p.provider_name, "openai")
 
-        with patch("app.services.ocr_providers.factory.resolve_env_var", return_value="ollama"):
+        with patch("app.services.ocr.providers.factory.resolve_env_var", return_value="ollama"):
             p = create_ocr_provider()
             self.assertIsInstance(p, OpenAiCompatibleVisionAdapter)
             self.assertEqual(p.provider_name, "ollama")
@@ -236,10 +238,10 @@ class OcrProviderArchitectureTests(unittest.IsolatedAsyncioTestCase):
                 "ANTHROPIC_OCR_MODEL": "claude-sonnet-4-5",
             },
         ), patch(
-            "app.services.supabase_auth.verify_active_session_user",
+            "app.services.auth.supabase_auth.verify_active_session_user",
             side_effect=_active_user,
         ), patch(
-            "app.services.structured_extractor.httpx.AsyncClient",
+            "app.services.ocr.structured_extractor.httpx.AsyncClient",
             side_effect=lambda *args, **kwargs: real_async_client(transport=httpx.MockTransport(anthropic_handler)),
         ):
             teacher_tok = sign_session_jwt(SessionUserSchema(username="teacher.01", displayName="Teacher", role="TEACHER"))
@@ -332,3 +334,113 @@ class OcrProviderArchitectureTests(unittest.IsolatedAsyncioTestCase):
         inj_flags = [f for f in res2[0].flags if f.type == "PROMPT_INJECTION"]
         self.assertEqual(len(inj_flags), 1)
         self.assertEqual(inj_flags[0].spanId, "q2-L2")
+
+    async def test_ocr_thinking_level_and_immediate_503_failover(self):
+        b64 = _sample_jpeg_b64()
+
+        region_mock = MockOcrStrategy(
+            {
+                "blankDetected": False,
+                "lines": [{"lineNumber": 1, "text": "Encapsulation hides state", "confidence": 0.96}],
+            }
+        )
+        await extract_structured_from_regions(
+            [StructuredRegionPayload(questionId="q1", questionNumber="Q1", pageNumber=1, base64Data=b64)],
+            provider=region_mock,
+        )
+        self.assertEqual(region_mock.received_thinking_level, "minimal")
+
+        page_mock = MockOcrStrategy(
+            {
+                "questions": [
+                    {
+                        "questionNumber": "Q1",
+                        "pageNumber": 1,
+                        "bbox": {"x": 6, "y": 18, "width": 88, "height": 30},
+                        "blankDetected": False,
+                        "lines": [{"lineNumber": 1, "text": "Encapsulation hides state", "confidence": 0.96}],
+                    }
+                ]
+            }
+        )
+        await extract_structured_from_pages(
+            [ScriptPageImagePayload(pageNumber=1, base64Data=b64)],
+            provider=page_mock,
+        )
+        self.assertEqual(page_mock.received_thinking_level, "minimal")
+
+        called_models: list[str] = []
+        captured_bodies: list[dict] = []
+
+        def failover_handler(request: httpx.Request) -> httpx.Response:
+            model_segment = request.url.path.split("/models/")[-1].split(":")[0]
+            called_models.append(model_segment)
+            captured_bodies.append(json.loads(request.content))
+            if len(called_models) == 1:
+                return httpx.Response(503, text="Service Unavailable")
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": json.dumps(
+                                            {
+                                                "blankDetected": False,
+                                                "lines": [{"lineNumber": 1, "text": "Fallback OK", "confidence": 0.95}],
+                                            }
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+
+        images = [OcrImageInput(mime_type="image/jpeg", base64_data=b64)]
+        async with httpx.AsyncClient(transport=httpx.MockTransport(failover_handler)) as client:
+            res = await GeminiVisionAdapter(api_key="gem-test", model="gemini-3-flash-preview").extract_json(
+                client, "Transcribe", images, thinking_level="minimal"
+            )
+
+        self.assertEqual(called_models, ["gemini-3-flash-preview", "gemini-3.5-flash"])
+        self.assertEqual(res.model_used, "gemini-3.5-flash")
+        self.assertEqual(captured_bodies[0]["generationConfig"].get("thinkingConfig"), {"thinkingLevel": "minimal"})
+        self.assertEqual(res.parsed_json["lines"][0]["text"], "Fallback OK")
+
+        # Gemini 4 / 3.6+ models clamp "minimal" -> "low" to avoid HTTP 400
+        g4_bodies: list[dict] = []
+
+        def g4_handler(request: httpx.Request) -> httpx.Response:
+            g4_bodies.append(json.loads(request.content))
+            return httpx.Response(
+                200,
+                json={
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": json.dumps(
+                                            {
+                                                "blankDetected": False,
+                                                "lines": [{"lineNumber": 1, "text": "G4 OK", "confidence": 0.99}],
+                                            }
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                },
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(g4_handler)) as client:
+            res_g4 = await GeminiVisionAdapter(api_key="gem-test", model="gemini-4-hydrogen").extract_json(
+                client, "Transcribe", images, thinking_level="minimal"
+            )
+        self.assertEqual(res_g4.model_used, "gemini-4-hydrogen")
+        self.assertEqual(g4_bodies[0]["generationConfig"].get("thinkingConfig"), {"thinkingLevel": "low"})

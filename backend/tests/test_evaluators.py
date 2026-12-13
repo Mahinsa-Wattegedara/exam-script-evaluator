@@ -12,7 +12,7 @@ from app.routes.approved_rubrics import repository, require_teacher
 from app.schemas.approved_rubric import ApprovedRubricResponse
 from app.schemas.auth import SessionUserSchema
 from app.schemas.evaluation import DisputePacket, StartEvaluation
-from app.services.approved_rubrics import ApprovedRubricRepository
+from app.services.rubric.approved_rubrics import ApprovedRubricRepository
 from app.services.evaluation_providers import create_evaluation_provider
 from app.services.evaluation_runs import EvaluationRunStore, revise_evaluation, start_evaluation
 from app.services.evaluators import Evaluator
@@ -133,7 +133,7 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_teacher_api_commits_isolated_roles_and_replays_the_same_run(self):
         with (
-            patch("app.services.approved_rubrics._resolve_env_var", return_value="https://database.example"),
+            patch("app.services.rubric.approved_rubrics._resolve_env_var", return_value="https://database.example"),
             patch("app.routes.evaluations.create_evaluation_provider", return_value=self.provider),
             patch.dict(app.dependency_overrides, {
                 require_teacher: lambda: SessionUserSchema(username="teacher-one", displayName="Teacher", role="TEACHER"),

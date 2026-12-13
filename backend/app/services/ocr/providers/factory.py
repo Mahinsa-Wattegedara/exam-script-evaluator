@@ -1,8 +1,8 @@
 """Factory selecting the active VisionOcrProvider adapter from OCR_PROVIDER."""
-from app.services.ocr_providers.anthropic_adapter import AnthropicVisionAdapter
-from app.services.ocr_providers.base import VisionOcrProvider, resolve_env_var
-from app.services.ocr_providers.gemini_adapter import GeminiVisionAdapter
-from app.services.ocr_providers.openai_adapter import OpenAiCompatibleVisionAdapter
+from app.services.ocr.providers.anthropic_adapter import AnthropicVisionAdapter
+from app.services.ocr.providers.base import VisionOcrProvider, resolve_env_var
+from app.services.ocr.providers.gemini_adapter import GeminiVisionAdapter
+from app.services.ocr.providers.openai_adapter import OpenAiCompatibleVisionAdapter
 
 
 def create_ocr_provider(provider_name: str | None = None) -> VisionOcrProvider:

@@ -15,8 +15,8 @@ from app.schemas.script_storage import (
     StorageSummaryResponse,
     StoredImageResponse,
 )
-from app.services.script_storage import ScriptStorageRepository
-from app.services.supabase_auth import validate_session_token
+from app.services.storage.script_storage import ScriptStorageRepository
+from app.services.auth.supabase_auth import validate_session_token
 
 router = APIRouter(tags=["Script storage"])
 bearer = HTTPBearer(auto_error=False)

@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from app.services.structured_extractor import _resolve_env_var
+from app.services.ocr.structured_extractor import _resolve_env_var
 
 DEFAULT_RESEND_FROM = "ScriptX Security <onboarding@resend.dev>"
 

@@ -5,8 +5,8 @@ from dataclasses import dataclass
 import httpx
 from app.schemas.module1 import ScriptPageImagePayload
 from app.schemas.module2 import DraftSubquestion, RubricDraftRequest
-from app.services.rubric_validation import InsufficientRubricSource
-from app.services.structured_extractor import (
+from app.services.rubric.rubric_validation import InsufficientRubricSource
+from app.services.ocr.structured_extractor import (
     _call_gemini_vision_json,
     _enhance_image_b64_for_ocr,
     _resolve_gemini_api_key,

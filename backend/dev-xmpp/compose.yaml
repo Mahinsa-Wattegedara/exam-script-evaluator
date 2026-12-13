@@ -1,0 +1,11 @@
+services:
+  prosody:
+    image: prosodyim/prosody:13.0
+    ports:
+      - "127.0.0.1:5222:5222"
+    volumes:
+      - ./prosody.cfg.lua:/etc/prosody/prosody.cfg.lua:ro
+      - prosody-data:/var/lib/prosody
+
+volumes:
+  prosody-data:

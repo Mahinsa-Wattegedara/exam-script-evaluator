@@ -1,18 +1,17 @@
 """Google Gemini Vision adapter implementing VisionOcrProvider."""
-import asyncio
 from typing import Any
 
 import httpx
 
 from app.services.gemini_api import candidate_text, generate_content
-from app.services.ocr_providers.base import (
+from app.services.ocr.providers.base import (
     OcrExtractionResult,
     OcrImageInput,
     parse_json_object_text,
     resolve_env_var,
 )
 
-DEFAULT_GEMINI_MODEL = "gemini-3-flash-preview"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
 
 
 class GeminiVisionAdapter:
@@ -41,9 +40,10 @@ class GeminiVisionAdapter:
         candidate_models = [self.default_model] + [
             m
             for m in (
-                "gemini-3-flash-preview",
                 "gemini-3.5-flash",
-                "gemini-3.1-flash-lite-preview",
+                "gemini-3-flash-preview",
+                "gemini-3.6-flash",
+                "gemini-4-hydrogen",
                 "gemini-flash-latest",
             )
             if m != self.default_model
@@ -51,24 +51,23 @@ class GeminiVisionAdapter:
 
         resp = None
         active_model = self.default_model
-        for idx_m, cand in enumerate(candidate_models):
+        for cand in candidate_models:
             active_model = cand
             gen_config: dict[str, Any] = {"temperature": 0.0, "topK": 1, "seed": 42}
             if cand.startswith("gemini-"):
                 gen_config["responseMimeType"] = "application/json"
-            if thinking_level and cand.startswith("gemini-3"):
-                gen_config["thinkingConfig"] = {"thinkingLevel": thinking_level}
+            if thinking_level and cand.startswith(("gemini-3", "gemini-4")):
+                effective_level = thinking_level
+                if effective_level.lower() == "minimal" and cand.startswith(
+                    ("gemini-3.6", "gemini-3.7", "gemini-3.8", "gemini-4")
+                ):
+                    effective_level = "low" if effective_level.islower() else "LOW"
+                gen_config["thinkingConfig"] = {"thinkingLevel": effective_level}
 
-            attempts = 2 if idx_m == 0 else 1
-            for attempt in range(attempts):
-                resp = await generate_content(
-                    client, self._api_key, cand,
-                    {"contents": [{"parts": parts}], "generationConfig": gen_config},
-                )
-                if resp.status_code != 503:
-                    break
-                if attempt < attempts - 1:
-                    await asyncio.sleep(1.5)
+            resp = await generate_content(
+                client, self._api_key, cand,
+                {"contents": [{"parts": parts}], "generationConfig": gen_config},
+            )
 
             if resp is not None and resp.status_code == 200:
                 break

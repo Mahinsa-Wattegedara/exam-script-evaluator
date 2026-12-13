@@ -11,7 +11,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.approved_rubric import ApprovedRubricResponse
-from app.services.approved_rubrics import ApprovedRubricRepository
+from app.services.rubric.approved_rubrics import ApprovedRubricRepository
 
 
 class RubricReference(BaseModel):

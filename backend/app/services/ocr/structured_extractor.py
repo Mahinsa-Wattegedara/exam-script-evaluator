@@ -17,7 +17,7 @@ from app.schemas.module1 import (
     StructuredQuestionResultSchema,
     StructuredRegionPayload,
 )
-from app.services.ocr_providers import (
+from app.services.ocr.providers import (
     DEFAULT_GEMINI_MODEL,
     GeminiVisionAdapter,
     OcrImageInput,
@@ -120,12 +120,12 @@ def _enhance_image_b64_for_ocr(mime_type: str, base64_data: str) -> tuple[str, s
     try:
         raw_bytes = base64.b64decode(base64_data)
         pil_img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
-        if max(pil_img.size) > 1800:
-            pil_img.thumbnail((1800, 1800), Image.Resampling.LANCZOS)
+        if max(pil_img.size) > 1400:
+            pil_img.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
         pil_img = ImageOps.autocontrast(pil_img, cutoff=1)
         pil_img = ImageEnhance.Sharpness(pil_img).enhance(1.25)
         out = io.BytesIO()
-        pil_img.save(out, format="JPEG", quality=88, optimize=True)
+        pil_img.save(out, format="JPEG", quality=82)
         return "image/jpeg", base64.b64encode(out.getvalue()).decode("ascii")
     except Exception:
         return mime_type or "image/jpeg", base64_data
@@ -239,7 +239,7 @@ def _build_spans_and_flags(
                 flags.append(
                     ExtractedFlagSchema(
                         type="PROMPT_INJECTION",
-                        message=f"OWASP ASI01 / NFR-04 Alert (Line {line_no}): {inj_match}. Isolated inside <student_answer_transcript> delimiters — verify or route to manual marking.",
+                        message=f"Line {line_no}: Possible attempt to influence grading ({inj_match}). Please review or mark manually.",
                         spanId=span_id,
                     )
                 )
@@ -310,7 +310,7 @@ async def _extract_single_question_ocr(
         f"Question context (for terminology disambiguation only, do NOT copy into answer unless written): {context_hint}"
     )
 
-    extraction = await provider.extract_json(client, prompt, images)
+    extraction = await provider.extract_json(client, prompt, images, thinking_level="minimal")
     blank_detected, spans, flags, raw_text = _build_spans_and_flags(question_id, extraction.parsed_json)
 
     return extraction.model_used, StructuredQuestionResultSchema(
@@ -373,7 +373,12 @@ async def extract_structured_from_pages(
         images.append(OcrImageInput(mime_type=mime, base64_data=b64, label=f"Page {idx + 1}:"))
 
     async with httpx.AsyncClient(timeout=120.0) as client:
-        extraction = await active_provider.extract_json(client, FULL_PAGE_SEGMENT_OCR_PROMPT, images)
+        extraction = await active_provider.extract_json(
+            client,
+            FULL_PAGE_SEGMENT_OCR_PROMPT,
+            images,
+            thinking_level="minimal",
+        )
 
     active_model = extraction.model_used
     parsed = extraction.parsed_json

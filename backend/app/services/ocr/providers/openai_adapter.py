@@ -3,7 +3,7 @@ from typing import Any
 
 import httpx
 
-from app.services.ocr_providers.base import (
+from app.services.ocr.providers.base import (
     OcrExtractionResult,
     OcrImageInput,
     parse_json_object_text,

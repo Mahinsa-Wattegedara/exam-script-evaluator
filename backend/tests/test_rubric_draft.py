@@ -11,10 +11,10 @@ from fastapi import HTTPException
 from app.main import app
 from app.schemas.auth import SessionUserSchema
 from app.schemas.module2 import RubricDraftRequest
-from app.services.crypto_service import sign_session_jwt
-from app.services.rubric_agent import create_rubric_draft, plan_chunks, preview_rubric_scan
-from app.services.rubric_draft import RubricCandidate
-from app.services.rubric_validation import (
+from app.services.auth.crypto_service import sign_session_jwt
+from app.services.rubric.rubric_agent import create_rubric_draft, plan_chunks, preview_rubric_scan
+from app.services.rubric.rubric_draft import RubricCandidate
+from app.services.rubric.rubric_validation import (
     RubricEvidenceMismatch,
     check_rubric_source,
     check_source_consistency,
@@ -172,6 +172,14 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         async def saved_source(payload, _username):
             return payload
 
+        env_patcher = patch.dict(os.environ, {"AUTH_JWT_SECRET": "test-only-rubric-draft-secret-at-least-32-bytes"})
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
+
+        owner_patcher = patch("app.main.verify_assessment_ownership_if_exists", new_callable=AsyncMock, return_value=None)
+        owner_patcher.start()
+        self.addCleanup(owner_patcher.stop)
+
         patcher = patch("app.main.save_marking_scheme_source", side_effect=saved_source)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -180,7 +188,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         payload = {"text": "Q1. Define encapsulation. [2 marks]", "assessmentId": "asm-rubric-test"}
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             with (
-                patch("app.services.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
+                patch("app.services.auth.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
                 patch("app.main.review_configured", return_value=False),
                 patch("app.main.save_marking_scheme_source", side_effect=HTTPException(503, "Source save failed")) as save,
                 patch("app.main.create_rubric_draft") as generator,
@@ -216,7 +224,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.dict(os.environ, {"RUBRIC_MAX_ATTEMPTS": "2"}),
-            patch("app.services.rubric_agent.generate_rubric_candidate", side_effect=generate),
+            patch("app.services.rubric.rubric_agent.generate_rubric_candidate", side_effect=generate),
         ):
             result = await create_rubric_draft(RubricDraftRequest(text=source))
 
@@ -246,7 +254,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         point.update(sourceLine=2, sourceExcerpt='A class groups "state" with behavior.')
         candidate = RubricCandidate(json.dumps(data), "test", "test")
 
-        with patch("app.services.rubric_agent.generate_rubric_candidate", return_value=candidate) as generator:
+        with patch("app.services.rubric.rubric_agent.generate_rubric_candidate", return_value=candidate) as generator:
             result = await create_rubric_draft(RubricDraftRequest(text=source))
 
         question, = result.questions
@@ -269,8 +277,8 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
             return "ocr-test", {"text": "Second question."}
 
         with (
-            patch("app.services.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
-            patch("app.services.rubric_draft._call_gemini_vision_json", side_effect=transcribe),
+            patch("app.services.rubric.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
+            patch("app.services.rubric.rubric_draft._call_gemini_vision_json", side_effect=transcribe),
         ):
             self.assertEqual(await preview_rubric_scan(payload), "[Page 1]\nFirst question.\n\n[Page 2]\nSecond question.")
 
@@ -283,11 +291,12 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         }
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             with (
+                patch.dict(os.environ, {"AUTH_JWT_SECRET": "test-only-rubric-draft-secret-at-least-32-bytes"}),
                 patch("app.main.review_configured", return_value=False),
-                patch("app.services.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
-                patch("app.services.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
-                patch("app.services.rubric_draft._call_gemini_vision_json") as ocr,
-                patch("app.services.rubric_agent.generate_rubric_candidate") as generator,
+                patch("app.services.auth.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
+                patch("app.services.rubric.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
+                patch("app.services.rubric.rubric_draft._call_gemini_vision_json") as ocr,
+                patch("app.services.rubric.rubric_agent.generate_rubric_candidate") as generator,
             ):
                 ocr.side_effect = [
                     ("ocr-test", {"text": source, "unreadable": True}),
@@ -317,8 +326,8 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         ]
         with (
             patch.dict("os.environ", {"RUBRIC_MAX_ATTEMPTS": "2"}),
-            patch("app.services.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
-            patch("app.services.rubric_draft.httpx.AsyncClient") as factory,
+            patch("app.services.rubric.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
+            patch("app.services.rubric.rubric_draft.httpx.AsyncClient") as factory,
         ):
             factory.return_value.__aenter__.return_value = client
             result = await create_rubric_draft(RubricDraftRequest(
@@ -342,10 +351,10 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             with (
                 patch.dict(os.environ, {"RUBRIC_MAX_ATTEMPTS": "2", "AUTH_JWT_SECRET": "test-only-rubric-draft-secret-at-least-32-bytes"}),
-                patch("app.services.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
+                patch("app.services.auth.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
                 patch("app.main.review_configured", return_value=False),
-                patch("app.services.rubric_agent.read_rubric_source", return_value=(source, "gemini-ocr")) as ocr,
-                patch("app.services.rubric_agent.generate_rubric_candidate", return_value=candidate) as generator,
+                patch("app.services.rubric.rubric_agent.read_rubric_source", return_value=(source, "gemini-ocr")) as ocr,
+                patch("app.services.rubric.rubric_agent.generate_rubric_candidate", return_value=candidate) as generator,
             ):
                 response = await client.post(
                     "/api/v1/module2/rubric/draft-from-script",
@@ -378,10 +387,10 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             with (
                 patch.dict(os.environ, {"AUTH_JWT_SECRET": "test-only-rubric-draft-secret-at-least-32-bytes"}),
-                patch("app.services.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
+                patch("app.services.auth.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
                 patch("app.main.review_configured", return_value=False),
-                patch("app.services.rubric_agent.read_rubric_source", return_value=(source, "gemini-ocr")) as ocr,
-                patch("app.services.rubric_agent.generate_rubric_candidate") as generator,
+                patch("app.services.rubric.rubric_agent.read_rubric_source", return_value=(source, "gemini-ocr")) as ocr,
+                patch("app.services.rubric.rubric_agent.generate_rubric_candidate") as generator,
             ):
                 headers = _teacher_headers()
                 for payload in requests:
@@ -420,8 +429,8 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
             return RubricCandidate(json.dumps(data), "test", "test")
 
         with (
-            patch("app.services.rubric_agent.CHUNK_THRESHOLD", 1),
-            patch("app.services.rubric_agent.generate_rubric_candidate", side_effect=generate) as generator,
+            patch("app.services.rubric.rubric_agent.CHUNK_THRESHOLD", 1),
+            patch("app.services.rubric.rubric_agent.generate_rubric_candidate", side_effect=generate) as generator,
         ):
             result = await create_rubric_draft(RubricDraftRequest(text=source))
         self.assertEqual(generator.await_count, 2)
@@ -446,7 +455,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
                 second_question_finished.set()
             return RubricCandidate(json.dumps(data), "test", "test")
 
-        with patch("app.services.rubric_agent.generate_rubric_candidate", side_effect=generate) as generator:
+        with patch("app.services.rubric.rubric_agent.generate_rubric_candidate", side_effect=generate) as generator:
             result = await create_rubric_draft(RubricDraftRequest(text=source))
         self.assertEqual(generator.await_count, 2)
         self.assertEqual([question.number for question in result.questions], ["Q1", "Q2"])
@@ -458,8 +467,8 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
     async def test_ocr_garbage_stops_before_drafting(self):
         payload = RubricDraftRequest(pages=[{"pageNumber": 1, "base64Data": "c2Nhbm5lZCBwYWdlIQ=="}])
         with (
-            patch("app.services.rubric_agent.read_rubric_source", return_value=("[Page 1]\n\ufffd\ufffd\ufffdab", "gemini-ocr")),
-            patch("app.services.rubric_agent.generate_rubric_candidate") as generator,
+            patch("app.services.rubric.rubric_agent.read_rubric_source", return_value=("[Page 1]\n\ufffd\ufffd\ufffdab", "gemini-ocr")),
+            patch("app.services.rubric.rubric_agent.generate_rubric_candidate") as generator,
         ):
             with self.assertRaisesRegex(ValueError, "OCR could not read enough"):
                 await create_rubric_draft(payload)
@@ -477,7 +486,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         criterion["scoringGuide"][-1]["marks"] = 3
         with (
             patch.dict("os.environ", {"RUBRIC_MAX_ATTEMPTS": "3", "RUBRIC_FALLBACK_MODEL": "stronger"}),
-            patch("app.services.rubric_agent.generate_rubric_candidate") as generator,
+            patch("app.services.rubric.rubric_agent.generate_rubric_candidate") as generator,
         ):
             generator.side_effect = [
                 RubricCandidate(json.dumps(data), "test", "test")
@@ -496,11 +505,11 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             with (
                 patch.dict(os.environ, {"AUTH_JWT_SECRET": "test-only-rubric-draft-secret-at-least-32-bytes"}),
-                patch("app.services.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
+                patch("app.services.auth.supabase_auth.verify_active_session_user", side_effect=_accept_active_user),
                 patch("app.main.review_configured", return_value=False),
-                patch("app.services.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
-                patch("app.services.rubric_draft._resolve_gemini_model", return_value="gemini-test"),
-                patch("app.services.rubric_draft._call_gemini_vision_json", new_callable=AsyncMock) as gemini,
+                patch("app.services.rubric.rubric_draft._resolve_gemini_api_key", return_value="test-key"),
+                patch("app.services.rubric.rubric_draft._resolve_gemini_model", return_value="gemini-test"),
+                patch("app.services.rubric.rubric_draft._call_gemini_vision_json", new_callable=AsyncMock) as gemini,
             ):
                 gemini.side_effect = [
                     ("gemini-ocr", {"text": "Q1. Define encapsulation. (2 marks)\nBundles data and methods."}),
@@ -521,7 +530,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
     async def test_insufficient_source_does_not_retry_generation(self):
         client = AsyncMock()
         client.post.return_value = httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '{"questions": []}'}]}}]})
-        with patch("app.services.rubric_draft._resolve_gemini_api_key", return_value="test-key"), patch("app.services.rubric_draft.httpx.AsyncClient") as factory:
+        with patch("app.services.rubric.rubric_draft._resolve_gemini_api_key", return_value="test-key"), patch("app.services.rubric.rubric_draft.httpx.AsyncClient") as factory:
             factory.return_value.__aenter__.return_value = client
             with self.assertRaisesRegex(ValueError, "source gives clear marks"):
                 await create_rubric_draft(RubricDraftRequest(text="Section B: Poster layout"))
@@ -534,7 +543,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(data)}]}}]})
         client = AsyncMock()
         client.post.side_effect = [response(invalid), response(draft())]
-        with patch("app.services.rubric_draft._resolve_gemini_api_key", return_value="test-key"), patch("app.services.rubric_draft.httpx.AsyncClient") as factory:
+        with patch("app.services.rubric.rubric_draft._resolve_gemini_api_key", return_value="test-key"), patch("app.services.rubric.rubric_draft.httpx.AsyncClient") as factory:
             factory.return_value.__aenter__.return_value = client
             result = await create_rubric_draft(RubricDraftRequest(text="Q1. Define encapsulation. (2 marks)\nBundles data and methods."))
         self.assertEqual(client.post.await_count, 2)
@@ -543,7 +552,7 @@ class RubricRepairTests(unittest.IsolatedAsyncioTestCase):
     async def test_repeated_invalid_output_fails_after_one_repair(self):
         client = AsyncMock()
         client.post.return_value = httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "{}"}]}}]})
-        with patch("app.services.rubric_draft._resolve_gemini_api_key", return_value="test-key"), patch("app.services.rubric_draft.httpx.AsyncClient") as factory:
+        with patch("app.services.rubric.rubric_draft._resolve_gemini_api_key", return_value="test-key"), patch("app.services.rubric.rubric_draft.httpx.AsyncClient") as factory:
             factory.return_value.__aenter__.return_value = client
             with self.assertRaisesRegex(ValueError, "after a correction attempt"):
                 await create_rubric_draft(RubricDraftRequest(text="Teacher answer"))

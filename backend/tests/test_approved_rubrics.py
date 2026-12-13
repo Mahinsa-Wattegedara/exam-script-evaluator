@@ -8,8 +8,8 @@ import httpx
 from app.main import app
 from app.routes.approved_rubrics import repository
 from app.schemas.auth import SessionUserSchema
-from app.services.approved_rubrics import ApprovedRubricRepository
-from app.services.crypto_service import sign_session_jwt
+from app.services.rubric.approved_rubrics import ApprovedRubricRepository
+from app.services.auth.crypto_service import sign_session_jwt
 from test_rubric_draft import draft
 
 
@@ -17,11 +17,11 @@ class ApprovedRubricApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.env = patch.dict(os.environ, {"AUTH_JWT_SECRET": "test-only-rubric-signing-secret-at-least-32-bytes"})
         self.env.start()
-        self.config = patch("app.services.approved_rubrics._resolve_env_var", side_effect=lambda key: "https://database.example" if key == "SUPABASE_URL" else "test-service-key")
+        self.config = patch("app.services.rubric.approved_rubrics._resolve_env_var", side_effect=lambda key: "https://database.example" if key == "SUPABASE_URL" else "test-service-key")
         self.config.start()
         async def _active_user(user):
             return True, user, 200, None
-        self.active_auth = patch("app.services.supabase_auth.verify_active_session_user", side_effect=_active_user)
+        self.active_auth = patch("app.services.auth.supabase_auth.verify_active_session_user", side_effect=_active_user)
         self.active_auth.start()
         self.calls = []
         self.fail = None
@@ -158,7 +158,7 @@ class ApprovedRubricApiTests(unittest.IsolatedAsyncioTestCase):
                 transport = httpx.MockTransport(lambda req, r=row: httpx.Response(200, json=r))
                 with (
                     patch.dict(os.environ, {"SUPABASE_URL": "https://database.example", "SUPABASE_SERVICE_ROLE_KEY": "test-service-key"}),
-                    patch("app.services.supabase_auth.httpx.AsyncClient", side_effect=lambda *a, **kw: real_async_client(transport=transport)),
+                    patch("app.services.auth.supabase_auth.httpx.AsyncClient", side_effect=lambda *a, **kw: real_async_client(transport=transport)),
                 ):
                     res = await self.client.get(self.path + "/latest", headers=self.headers)
                     self.assertEqual(res.status_code, 401)

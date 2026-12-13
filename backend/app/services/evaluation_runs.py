@@ -12,7 +12,7 @@ from app.schemas.approved_rubric import ApprovedRubricResponse
 from app.schemas.evaluation import DisputePacket, EvaluationRun, EvaluatorOutcome, StartEvaluation
 from app.services.evaluation_validation import validate_inputs, validate_packets
 from app.services.evaluators import Evaluator
-from app.services.ocr_providers.base import resolve_env_var
+from app.services.ocr.providers.base import resolve_env_var
 
 
 class StoredRun(BaseModel):

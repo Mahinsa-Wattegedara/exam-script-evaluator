@@ -47,7 +47,7 @@ exam-script-evaluator/
 | Frontend state, types, and utilities | `frontend/src/lib/` |
 | Images and other public assets | `frontend/public/` |
 | Backend API entry point | `backend/app/main.py` and `backend/app/routes/` |
-| Backend business logic and integrations | `backend/app/services/` — OCR provider adapters are in `ocr_providers/`. |
+| Backend business logic and integrations | `backend/app/services/` — OCR provider adapters are in `ocr/providers/`. |
 | Request and response models | `backend/app/schemas/` |
 | Database changes | `backend/supabase/migrations/` |
 | Automated tests | `backend/tests/` and `frontend/tests/` |

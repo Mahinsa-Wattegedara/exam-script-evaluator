@@ -7,7 +7,7 @@ import httpx
 
 from app.schemas.evaluation import EvaluatorRole, FailureReason, ModelAttempt
 from app.services.gemini_api import candidate_text, generate_content
-from app.services.ocr_providers.base import resolve_env_var
+from app.services.ocr.providers.base import resolve_env_var
 
 
 @dataclass(frozen=True)

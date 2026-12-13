@@ -4,7 +4,7 @@ import httpx
 from fastapi import HTTPException
 
 from app.schemas.module2 import RubricDraftRequest
-from app.services.structured_extractor import _resolve_env_var
+from app.services.ocr.structured_extractor import _resolve_env_var
 
 
 async def save_marking_scheme_source(payload: RubricDraftRequest, username: str) -> RubricDraftRequest:
