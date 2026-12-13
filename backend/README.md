@@ -32,3 +32,6 @@ Authenticated approval and version retrieval endpoints, database migration setup
 request examples and verification instructions are documented in
 [Approved rubric storage API](docs/module2-approved-rubrics.md).
 
+The [independent evaluation API](docs/module2-evaluations.md) describes how to
+run Evaluators A and B and pass a controlled revision from Module 3.
+
