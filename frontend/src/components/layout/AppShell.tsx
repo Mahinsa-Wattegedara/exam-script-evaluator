@@ -13,6 +13,7 @@ const TEACHER_NAV = [
   { href: "/upload", label: "Upload", icon: "M12 16V4m0 0l-4 4m4-4l4 4M4 20h16" },
   { href: "/scripts", label: "Scripts", icon: "M7 3h7l5 5v13H7zM14 3v5h5" },
   { href: "/rubric", label: "Marking scheme", icon: "M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" },
+  { href: "/evaluations", label: "Evaluations", icon: "M4 19h16M7 15V9M12 15V5M17 15v-3" },
   { href: "/review", label: "Review queue", icon: "M4 6h16M4 12h10M4 18h7M17 14l2 2 4-4" },
   { href: "/contract", label: "Export contract", icon: "M8 9l-4 3 4 3M16 9l4 3-4 3M13 6l-2 12" },
 ];
@@ -247,7 +248,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         : "DS";
 
   // Explicit teacher-only routes. Students and admins accessing these see the restricted banner.
-  const TEACHER_ONLY_ROUTES = ["/assessments", "/upload", "/scripts", "/rubric", "/review", "/contract"];
+  const TEACHER_ONLY_ROUTES = ["/assessments", "/upload", "/scripts", "/rubric", "/evaluations", "/review", "/contract"];
   const blockedFromTeacherRoute =
     !isTeacher && TEACHER_ONLY_ROUTES.some((r) => path === r || path.startsWith(`${r}/`));
 
@@ -402,9 +403,11 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                               ? "Marking scheme"
                               : path === "/review"
                                 ? "Review queue"
-                                : path === "/contract"
-                                  ? "Export contract"
-                                  : "Teacher workspace"}
+                                : path === "/evaluations"
+                                  ? "Evaluations"
+                                  : path === "/contract"
+                                    ? "Export contract"
+                                    : "Teacher workspace"}
                     </span>
                   )}
                 </>
@@ -442,6 +445,8 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
                 <span className="font-semibold text-ink">Marking scheme</span>
               ) : path === "/review" ? (
                 <span className="font-semibold text-ink">Review queue</span>
+              ) : path === "/evaluations" ? (
+                <span className="font-semibold text-ink">Evaluations</span>
               ) : path === "/contract" ? (
                 <span className="font-semibold text-ink">Export contract</span>
               ) : (
