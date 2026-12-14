@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from decimal import Decimal
 import json
 import socket
@@ -10,13 +11,14 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 
 from app.routes.feedback import router
 from app.schemas.auth import SessionUserSchema
 from app.schemas.feedback import AnswerEvidenceStatus, FeedbackDraft, InputProvenance, compute_feedback_input_fingerprint
 from app.services.feedback import api_dependencies as api
 from app.services.feedback.llm_client import FeedbackLLMRequestError, GEMINI_BASE_URL
+from app.services.feedback.original_candidates import OriginalCandidates, _identity
 from app.services.feedback.service import FeedbackService
 from app.services.feedback.template import TemplateFeedbackGenerator
 from app.services.feedback.validation import compute_original_feedback_content_fingerprint
@@ -28,6 +30,61 @@ import test_feedback_validation as validation_fixtures
 ENDPOINT = "/api/v1/module4/feedback/generate"
 AUTH = {"Authorization": "Bearer offline-session"}
 SETTINGS = {"SUPABASE_URL": "https://rubric.test", "SUPABASE_SECRET_KEY": "offline-rubric-key"}
+
+
+class ControlledRouteOriginals:
+    """Exercise the installed original mechanism with independent test fixtures."""
+
+    def __init__(self, app, fixture_for_teacher, *, verified=api.require_feedback_teacher, edit_reader=None):
+        # Import lazily because the installed backing tests also use these API fixtures.
+        from test_feedback_original_candidates import LIFETIME, MemoryBacking
+
+        state = MemoryBacking()
+        self.state = state
+        self.reads = []
+
+        async def current_access(identity):
+            facts = fixture_for_teacher(identity.teacher_username)
+            if facts is None:
+                return False
+            scope, fixture = facts
+            if scope is None or fixture is None or fixture.provenance is not InputProvenance.SYNTHETIC:
+                return False
+            exact = _identity(
+                identity.teacher_username, scope, compute_feedback_input_fingerprint(fixture),
+                identity.original_content_fingerprint,
+            )
+            return exact == identity
+
+        calls = self.reads
+
+        class ObservedOriginals(OriginalCandidates):
+            async def read_original(self, **binding):
+                original = await super().read_original(**binding)
+                calls.append((binding, original))
+                return original
+
+        async def originals(teacher: SessionUserSchema = Depends(verified)):
+            # Actual generators use the system UTC clock for generated_at. The
+            # accepted focused suite independently covers fixed-clock boundaries.
+            return ObservedOriginals(
+                teacher_username=teacher.username, state=state, access_policy=current_access,
+                clock=lambda: datetime.now(timezone.utc), lifetime=LIFETIME,
+            )
+
+        app.dependency_overrides[api.get_feedback_original_issuer] = originals
+        app.dependency_overrides[api.get_feedback_original_reader] = originals
+        if edit_reader is not None:
+            self.retain_edit_reader(app, edit_reader)
+
+    def retain_edit_reader(self, app, edit_reader):
+        """Keep a targeted edit fault double while generation uses the real reader."""
+        originals = app.dependency_overrides[api.get_feedback_original_issuer]
+
+        async def reader(request: Request, bound=Depends(originals)):
+            return bound if request.url.path == ENDPOINT else edit_reader()
+
+        app.dependency_overrides[api.get_feedback_original_reader] = reader
 
 
 class OfflineSources:
@@ -113,6 +170,13 @@ class FeedbackAPITests(unittest.IsolatedAsyncioTestCase):
         self.app.dependency_overrides[api.get_feedback_sources] = lambda: self.sources
         self.app.dependency_overrides[api.get_feedback_rubric_repository] = lambda: self.open_repository
         self.app.dependency_overrides[api.get_feedback_service] = lambda: self.open_service
+
+        def original_fixture(username):
+            if username != self.teacher.username or not self.owner or not self.question_exists:
+                return None
+            return self.sources.scope, self.sources.fixture
+
+        self.original_authority = ControlledRouteOriginals(self.app, original_fixture)
 
     def install_fixture(self, variant="mixed", **options):
         candidate, facts = validation_fixtures.sample(variant, **options)
@@ -322,7 +386,7 @@ class FeedbackAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["original_content_fingerprint"], compute_original_feedback_content_fingerprint(
             FeedbackDraft.model_validate(result["draft"]),
         ))
-        self.assertEqual(self.repo_opens, 2)
+        self.assertEqual(self.repo_opens, 3)
         self.assertEqual(result["input_fingerprint"], self.payload["input_fingerprint"])
         self.assertEqual(result["draft"]["input_fingerprint"], self.payload["input_fingerprint"])
         self.assertEqual(Decimal(result["trusted_mark_summary"]["total_awarded"]), Decimal("2.5"))
@@ -427,7 +491,7 @@ class FeedbackAPITests(unittest.IsolatedAsyncioTestCase):
         for key in ("draft", "trusted_mark_summary", "input_fingerprint", "original_content_fingerprint"):
             self.assertNotIn(key, payload)
 
-    async def post_during_source_change(self, change, reply=llm_fixtures.FINAL):
+    async def post_during_source_change(self, change, reply=llm_fixtures.FINAL, *, expected_repo_reads=2):
         self.fake_provider = PausingProvider(reply)
         prior_calls = sum(call.await_count for call in self.service_invocations)
         prior_reads = self.repo_opens
@@ -445,7 +509,7 @@ class FeedbackAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(call.await_count for call in self.service_invocations) - prior_calls, 1)
         self.assertEqual(self.fake_provider.invocations, 1)
         self.assertEqual(len(self.fake_provider.calls), 1)
-        self.assertEqual(self.repo_opens - prior_reads, 2)
+        self.assertEqual(self.repo_opens - prior_reads, expected_repo_reads)
         return response
 
     async def test_freshness_A_unchanged_sources_allow_initial_and_fallback_drafts(self):
@@ -455,9 +519,9 @@ class FeedbackAPITests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(source=source):
                 self.sources.calls.clear()
-                response = await self.post_during_source_change(lambda: None, reply)
+                response = await self.post_during_source_change(lambda: None, reply, expected_repo_reads=3)
                 self.assertEqual(response.status_code, 200, response.text)
-                self.assertEqual([phase for phase, _ in self.sources.calls], ["scope", "fixture", "transcript"] * 2)
+                self.assertEqual([phase for phase, _ in self.sources.calls], ["scope", "fixture", "transcript"] * 3)
                 result = response.json()
                 self.assertEqual(result["status"], status)
                 self.assertEqual(result["requested_mode"], "llm")

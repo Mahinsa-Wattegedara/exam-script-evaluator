@@ -219,11 +219,12 @@ class FeedbackEditAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.original.draft.model_dump(mode="python"), original_bytes)
         self.assertEqual(self.sources.fixture.model_dump(mode="python"), fixture_bytes)
         self.assertEqual(self.repo_opens, 2)
-        self.assertEqual(self.reader.calls, [dict(
+        lookup = dict(
             teacher_username=self.teacher.username, source=self.sources.scope,
             input_fingerprint=self.original.input_fingerprint,
             original_content_fingerprint=self.original.original_content_fingerprint,
-        )])
+        )
+        self.assertEqual(self.reader.calls, [lookup, lookup])
 
     async def test_B_C_actual_llm_and_actual_validated_fallback_keep_provenance(self):
         for provider, status, expected in (
@@ -415,9 +416,27 @@ class FeedbackEditAPITests(unittest.IsolatedAsyncioTestCase):
                 draft.feedback_text = PRIVATE
             return await original_lookup(**lookup)
 
-        with patch.object(self.sources, "resolve_answer_scope", side_effect=source_lookup):
-            self.assert_edit(await self.post())
+        expected = draft.model_copy(deep=True)
+        with (
+            patch.object(self.sources, "resolve_answer_scope", side_effect=source_lookup),
+            patch.object(feedback, "validate_edited_feedback", wraps=feedback.validate_edited_feedback) as validate,
+        ):
+            response = await self.post()
+
+        validate.assert_called_once()
+        supplied_original = validate.call_args.args[1]
+        self.assertIsNot(supplied_original, draft)
+        self.assertEqual(supplied_original, expected)
+        self.assertIsNot(supplied_original.criterion_ids, draft.criterion_ids)
         self.assertEqual(draft.feedback_text, PRIVATE)
+        lookup = dict(
+            teacher_username=self.teacher.username, source=self.sources.scope,
+            input_fingerprint=self.original.input_fingerprint,
+            original_content_fingerprint=self.original.original_content_fingerprint,
+        )
+        self.assertEqual(self.reader.calls[1:], [lookup, lookup])
+        self.assert_error(response, 409)
+        self.assertEqual(response.json()["detail"], "The original feedback binding is stale or could not be verified.")
 
     async def test_N_changed_selected_marks_including_equal_totals_cannot_rebind(self):
         for equal_total in (False, True):
@@ -508,7 +527,12 @@ class FeedbackEditAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(check.call_count, 4)
         self.assertEqual(fingerprints[0], fingerprints[2])
         self.assertNotEqual(fingerprints[0], fingerprints[1])
-        self.assertEqual(len(self.reader.calls), 4)
+        lookup = dict(
+            teacher_username=self.teacher.username, source=self.sources.scope,
+            input_fingerprint=self.original.input_fingerprint,
+            original_content_fingerprint=self.original.original_content_fingerprint,
+        )
+        self.assertEqual(self.reader.calls, [lookup, lookup] * 4)
 
     async def test_R_confirmed_blank_keeps_zero_marks_and_empty_evidence(self):
         self.install_fixture("missing", **validation_fixtures.BLANK)
@@ -602,7 +626,7 @@ class FeedbackEditAPITests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(calls, [])
             self.assert_edit(await self.post(headers=bearer(self.teacher)))
             self.assertEqual(len(calls), 1)
-            self.assertEqual(len(self.reader.calls), 1)
+            self.assertEqual(len(self.reader.calls), 2)
             for role in ("STUDENT", "ADMIN"):
                 db_role = role
                 for path in (EDIT, GENERATE):
@@ -610,7 +634,7 @@ class FeedbackEditAPITests(unittest.IsolatedAsyncioTestCase):
                         actor = self.teacher.model_copy(update={"role": role})
                         self.assert_error(await self.post(path=path, headers=bearer(actor)), 403)
             self.assertEqual(len(calls), 5)
-            self.assertEqual(len(self.reader.calls), 1)
+            self.assertEqual(len(self.reader.calls), 2)
 
     async def test_auth_errors_use_fixed_detail_and_only_real_challenge_header(self):
         for status in (401, 403, 503):

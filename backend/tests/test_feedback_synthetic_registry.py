@@ -31,7 +31,7 @@ from app.services.feedback.synthetic_registry import (
     SyntheticAvailability,
     SyntheticEnrollment,
 )
-from test_feedback_api import ENDPOINT, PausingProvider, request_body
+from test_feedback_api import ENDPOINT, ControlledRouteOriginals, PausingProvider, request_body
 import test_feedback_generators as fixtures
 import test_feedback_llm as llm_fixtures
 
@@ -374,6 +374,18 @@ class OfflineRegistryHarness:
             api.get_feedback_service: lambda: self.open_service,
         })
 
+        def original_fixture(username):
+            if (
+                username not in self.resource_users or username != self.policy.allowed_teacher
+                or self.policy.enabled is not True or self.policy.available is not True
+                or self.policy.revision != self.record.revision
+            ):
+                return None
+            return self.source, self.record.snapshot
+
+        # This harness exercises generation; its explicit unavailable edit reader stays unavailable.
+        ControlledRouteOriginals(self.app, original_fixture, verified=verified, edit_reader=lambda: None)
+
     def make_sources(self, actor):
         adapter = RegistryBackedSources(self, actor)
         self.adapters.append(adapter)
@@ -580,7 +592,7 @@ class RegistryIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["input_fingerprint"], MIXED_DIGEST)
                 self.assertEqual(h.service_opens, 1)
                 self.assertEqual(len(h.adapters), 1)
-                self.assertEqual(len(h.policy.calls), 2)
+                self.assertEqual(len(h.policy.calls), 3)
                 h.service_calls[0].assert_awaited_once()
                 if provider:
                     self.assertEqual(len(provider.calls), 1)
@@ -670,7 +682,7 @@ class RegistryIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.gather(primary_request, return_exceptions=True)
         self.assertEqual(allowed.status_code, 200, allowed.text)
         self.assertEqual([a.teacher.username for a in h.adapters], [h.primary.username, h.other.username])
-        self.assertEqual([call[0] for call in h.policy.calls], [h.other.username, h.primary.username, h.primary.username])
+        self.assertEqual([call[0] for call in h.policy.calls], [h.other.username, h.primary.username, h.primary.username, h.primary.username])
         self.assertEqual(h.service_opens, 1)
 
     async def generate_with_change(self, h, change):
@@ -726,7 +738,7 @@ class RegistryIntegrationTests(unittest.IsolatedAsyncioTestCase):
         response = await self.generate_with_change(h, change)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["input_fingerprint"], MIXED_DIGEST)
-        self.assertEqual(len(h.policy.calls), 2)
+        self.assertEqual(len(h.policy.calls), 3)
 
     async def test_installed_factories_remain_unwired_and_edit_requires_original_reader(self):
         self.assertIsNone(api.get_feedback_sources())

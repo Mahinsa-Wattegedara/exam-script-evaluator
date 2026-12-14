@@ -50,7 +50,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.app.dependency_overrides.clear)
         self.reader = editing.OriginalReader(None)
         self.staged = []
-        self.app.dependency_overrides[api.get_feedback_original_reader] = lambda: self.reader
+        self.original_authority.retain_edit_reader(self.app, lambda: self.reader)
         self.app.dependency_overrides[api.get_feedback_service] = lambda: self.capture_service
 
     @asynccontextmanager
@@ -134,10 +134,12 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
              ("C3", "MISSING", Decimal("0"), Decimal("5"))],
         )
 
-    async def generate_and_register(self, *, expected_status="validated_candidate", blank=False):
-        """Promote a server-side capture only after real HTTP projection succeeds."""
+    async def generate_and_read_issued_original(self, *, expected_status="validated_candidate", blank=False):
+        """Use the actual generation reader result as the edit fault-double baseline."""
         self.assertIsNone(self.reader.record)
         self.assertEqual(self.staged, [])
+        starting_reads = len(self.original_authority.reads)
+        starting_writes = self.original_authority.state.writes
         try:
             response = await self.send(generation.ENDPOINT, self.payload)
             if response.status_code != 200:
@@ -152,6 +154,8 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
             ):
                 self.assertIsNone(body["draft"])
                 self.assertIsNone(body["original_content_fingerprint"])
+                self.assertEqual(self.original_authority.reads[starting_reads:], [])
+                self.assertEqual(self.original_authority.state.writes, starting_writes)
                 return response
             self.assertEqual(body["status"], expected_status)
             self.assertEqual(result.input_fingerprint, compute_feedback_input_fingerprint(request))
@@ -165,12 +169,24 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(tuple(row.awarded_marks for row in request.criteria),
                              (Decimal("0"),) * 3 if blank else (Decimal("2"), Decimal("0.5"), Decimal("0")))
             self.check_mark_summary(body, blank=blank)
-            self.reader.record = api.TrustedOriginalFeedback(
-                trusted["access_context"].principal_id,
-                trusted["expected_source"].model_copy(deep=True),
-                result.draft.model_copy(deep=True), result.input_fingerprint,
-                original_digest, result.returned_source, True,
+            self.assertEqual(self.original_authority.state.writes, starting_writes + 1)
+            generation_reads = self.original_authority.reads[starting_reads:]
+            self.assertEqual(len(generation_reads), 1)
+            lookup, issued = generation_reads[0]
+            self.assertEqual(lookup, dict(
+                teacher_username=trusted["access_context"].principal_id,
+                source=trusted["expected_source"],
+                input_fingerprint=result.input_fingerprint,
+                original_content_fingerprint=original_digest,
+            ))
+            self.assertEqual(
+                issued,
+                api.TrustedOriginalFeedback(
+                    lookup["teacher_username"], lookup["source"], result.draft,
+                    result.input_fingerprint, original_digest, result.returned_source, True,
+                ),
             )
+            self.reader.record = issued
             return response
         finally:
             self.staged.clear()
@@ -271,7 +287,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 starts = self.service_opens
                 with localcontext() as context:
                     context.prec = 1
-                    generated = await self.generate_and_register(expected_status=outcome)
+                    generated = await self.generate_and_read_issued_original(expected_status=outcome)
                     self.assertEqual(generated.status_code, 200, generated.text)
                     prior = generated.json()
                     self.assertEqual(prior["requested_mode"], mode)
@@ -283,11 +299,12 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     self.accepted_edit(await self.edit(data), data, original)
                 self.assertEqual(self.sources.fixture.model_dump(mode="python"), decisions)
                 self.assertEqual(self.service_opens, starts + 1)
-                self.assertEqual(self.reader.calls, [dict(
+                lookup = dict(
                     teacher_username=self.teacher.username, source=self.sources.scope,
                     input_fingerprint=original.input_fingerprint,
                     original_content_fingerprint=original.original_content_fingerprint,
-                )])
+                )
+                self.assertEqual(self.reader.calls, [lookup, lookup])
                 if provider is not None:
                     self.assertEqual(len(provider.calls), 1)
 
@@ -295,7 +312,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
         for status in (401, 403):
             with self.subTest(provider_status=status):
                 self.fake_provider = provider_fixtures.FakeClient(FeedbackLLMRequestError(status))
-                response = await self.generate_and_register()
+                response = await self.generate_and_read_issued_original()
                 self.assertEqual(response.status_code, 200, response.text)
                 body = response.json()
                 self.assertEqual(body["status"], "needs_teacher_review")
@@ -310,7 +327,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_G_failed_generation_projection_leaves_no_usable_original(self):
         with patch.object(feedback, "compute_original_feedback_content_fingerprint",
                           side_effect=ValueError(editing.PRIVATE)):
-            result = await self.generate_and_register()
+            result = await self.generate_and_read_issued_original()
         self.blocked(result, 503, "The generated feedback identity could not be verified.")
         self.assertEqual(self.service_invocations[-1].await_count, 1)
         self.assertEqual(self.staged, [])
@@ -318,7 +335,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.blocked(await self.edit(), 404)
 
     async def test_H_unsuitable_edits_cannot_change_registered_marks(self):
-        generated = await self.generate_and_register()
+        generated = await self.generate_and_read_issued_original()
         data = self.edit_body(generated.json())
         for change, issue in (
             ({"edited_text": "Practice explaining inheritance with a short example."}, "word_count_out_of_range"),
@@ -365,7 +382,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(fact=fact):
                 self.install_fixture()
                 self.reader = editing.OriginalReader(None)
-                generated = await self.generate_and_register()
+                generated = await self.generate_and_read_issued_original()
                 data = self.edit_body(generated.json())
                 self.change_source(fact)
                 result = await self.edit(data)
@@ -375,7 +392,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         self.install_fixture()
         self.reader = editing.OriginalReader(None)
-        generated = await self.generate_and_register()
+        generated = await self.generate_and_read_issued_original()
         data = self.edit_body(generated.json())
         original = self.reader.record
         for record, status in (
@@ -389,7 +406,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.blocked(await self.edit(data), status)
 
     async def test_M_equal_total_new_decisions_still_invalidate_identity(self):
-        prior = await self.generate_and_register()
+        prior = await self.generate_and_read_issued_original()
         old_digest = prior.json()["input_fingerprint"]
         config = fixtures._criteria_specs("mixed")
         config[0].update(status=CriterionStatus.PARTIAL, awarded_marks=Decimal("0.5"))
@@ -408,7 +425,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.install_fixture()
                 self.fake_provider = generation.PausingProvider(provider_fixtures.FINAL)
                 previous = self.service_opens
-                task = asyncio.create_task(self.generate_and_register())
+                task = asyncio.create_task(self.generate_and_read_issued_original())
                 try:
                     await asyncio.wait_for(self.fake_provider.started.wait(), timeout=5)
                     self.change_source(fact)
@@ -425,7 +442,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.fake_provider.invocations, 1)
 
     async def test_P_edit_reread_rejects_change_while_original_lookup_waits(self):
-        generated = await self.generate_and_register()
+        generated = await self.generate_and_read_issued_original()
         data = self.edit_body(generated.json())
         self.reader.wait = asyncio.Event()
         task = asyncio.create_task(self.edit(data))
@@ -441,7 +458,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.reader.calls), 1)
 
     async def test_Q_public_decimal_boundary_applies_to_both_routes(self):
-        generated = await self.generate_and_register()
+        generated = await self.generate_and_read_issued_original()
         published = generated.json()
         with patch.object(feedback, "validate_edited_feedback", wraps=feedback.validate_edited_feedback) as verify:
             for path, data in ((generation.ENDPOINT, self.payload), (editing.EDIT, self.edit_body(published))):
@@ -456,7 +473,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.reader.calls, [])
 
     async def test_R_repeats_revalidate_exact_revisions_deterministically(self):
-        prior = await self.generate_and_register()
+        prior = await self.generate_and_read_issued_original()
         a = self.edit_body(prior.json())
         b = a | {"edited_text": a["edited_text"] + " Compare both examples to the current rubric."}
         identities = []
@@ -466,11 +483,16 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(validate.call_count, 3)
         self.assertNotEqual(identities[0], identities[1])
         self.assertEqual(identities[1], identities[2])
-        self.assertEqual(len(self.reader.calls), 3)
+        lookup = dict(
+            teacher_username=self.teacher.username, source=self.sources.scope,
+            input_fingerprint=self.reader.record.input_fingerprint,
+            original_content_fingerprint=self.reader.record.original_content_fingerprint,
+        )
+        self.assertEqual(self.reader.calls, [lookup, lookup] * 3)
 
     async def test_S_confirmed_blank_keeps_zero_marks_and_no_evidence(self):
         self.install_fixture("missing", **validation_fixtures.BLANK)
-        prior = await self.generate_and_register(blank=True)
+        prior = await self.generate_and_read_issued_original(blank=True)
         self.assertEqual(prior.json()["draft"]["evidence_span_ids"], [])
         data = self.edit_body(prior.json()) | {"evidence_span_ids": []}
         self.accepted_edit(await self.edit(data), data, self.reader.record, blank=True)
@@ -480,7 +502,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(path=path):
                 response = await self.send(path, data, raw='{"' + editing.PRIVATE + '":')
                 self.blocked(response, 422)
-        generated = await self.generate_and_register()
+        generated = await self.generate_and_read_issued_original()
         data = self.edit_body(generated.json())
         self.reader.error = RuntimeError(editing.PRIVATE)
         with self.assertRaisesRegex(RuntimeError, editing.PRIVATE):
@@ -491,7 +513,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_U_cancelled_generation_cannot_register_original(self):
         self.fake_provider = generation.PausingProvider(provider_fixtures.FINAL)
-        task = asyncio.create_task(self.generate_and_register())
+        task = asyncio.create_task(self.generate_and_read_issued_original())
         try:
             await asyncio.wait_for(self.fake_provider.started.wait(), timeout=5)
             task.cancel()
@@ -508,7 +530,7 @@ class FeedbackAPIIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.blocked(await self.edit(), 404)
 
     async def test_V_semantic_screening_still_requires_teacher_review(self):
-        generated = await self.generate_and_register()
+        generated = await self.generate_and_read_issued_original()
         data = self.edit_body(generated.json())
         data["edited_text"] += " Inheritance was explained correctly."
         self.accepted_edit(await self.edit(data), data, self.reader.record)

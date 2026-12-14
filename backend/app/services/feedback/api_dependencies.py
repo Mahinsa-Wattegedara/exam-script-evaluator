@@ -5,7 +5,7 @@ from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Annotated, Protocol
+from typing import TYPE_CHECKING, Annotated, Protocol
 
 import httpx
 from fastapi import Depends, HTTPException
@@ -330,6 +330,21 @@ class TrustedOriginalFeedback:
     available: bool
 
 
+if TYPE_CHECKING:
+    from app.services.feedback.original_candidates import CheckedGeneration, OriginalRecord
+
+
+class TrustedOriginalFeedbackIssuer(Protocol):
+    """Confirm the exact original commitment for trusted checked generation."""
+
+    async def issue(self, checked: "CheckedGeneration") -> "OriginalRecord": ...
+
+
+def get_feedback_original_issuer() -> TrustedOriginalFeedbackIssuer | None:
+    """No trusted production original issuer is wired."""
+    return None
+
+
 class TrustedOriginalFeedbackReader(Protocol):
     """Read an authorized, currently available original in this exact scope.
 
@@ -355,13 +370,26 @@ def _source_identity(source: ExpectedFeedbackSource) -> tuple[str, str, str, str
 async def read_original_feedback(
     data: FeedbackEditValidationRequest, prepared: PreparedFeedback, reader: TrustedOriginalFeedbackReader,
 ) -> TrustedOriginalFeedback:
+    return await read_exact_original_feedback(
+        prepared, reader, data.original_content_fingerprint, requested_input_fingerprint=data.input_fingerprint,
+    )
+
+
+async def read_exact_original_feedback(
+    prepared: PreparedFeedback,
+    reader: TrustedOriginalFeedbackReader,
+    original_content_fingerprint: str,
+    *,
+    requested_input_fingerprint: str,
+) -> TrustedOriginalFeedback:
+    """Read and validate an exact original using current independently prepared scope."""
     teacher_username = prepared.access_context.principal_id
     assert teacher_username is not None
     scope = prepared.expected_source
     original = await read_trusted(
         reader.read_original(
             teacher_username=teacher_username, source=scope.model_copy(deep=True),
-            input_fingerprint=prepared.input_fingerprint, original_content_fingerprint=data.original_content_fingerprint,
+            input_fingerprint=prepared.input_fingerprint, original_content_fingerprint=original_content_fingerprint,
         ),
         inaccessible=Error.ORIGINAL_INACCESSIBLE, stale=Error.ORIGINAL_BINDING_STALE,
         unavailable=Error.ORIGINAL_READER_UNAVAILABLE,
@@ -378,9 +406,9 @@ async def read_original_feedback(
         raise Error.ORIGINAL_INACCESSIBLE.exception()
     if (
         original.source != scope
-        or data.input_fingerprint != prepared.input_fingerprint
+        or requested_input_fingerprint != prepared.input_fingerprint
         or original.input_fingerprint != prepared.input_fingerprint
-        or original.original_content_fingerprint != data.original_content_fingerprint
+        or original.original_content_fingerprint != original_content_fingerprint
         or not isinstance(original.draft, FeedbackDraft)
     ):
         raise Error.ORIGINAL_BINDING_STALE.exception()
