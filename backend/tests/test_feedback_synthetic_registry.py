@@ -317,14 +317,18 @@ class RegistryBackedSources:
             return None
         return scope.model_copy()
 
-    async def read_approved_transcript(self, source):
-        if self.teacher.username not in self.authority.resource_users or source != self.authority.source:
+    async def read_approved_transcript(self, source, *, teacher):
+        if (
+            teacher.username != self.teacher.username
+            or self.teacher.username not in self.authority.resource_users
+            or source != self.authority.source
+        ):
             return None
         transcript = self.authority.transcript
         return transcript.model_copy(deep=True) if transcript is not None else None
 
-    async def read_synthetic_fixture(self, source):
-        return await self.authority.registry.read(source, teacher=self.teacher)
+    async def read_synthetic_fixture(self, source, *, teacher):
+        return await self.authority.registry.read(source, teacher=teacher)
 
 
 class OfflineRegistryHarness:

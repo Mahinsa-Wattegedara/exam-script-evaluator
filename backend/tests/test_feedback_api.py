@@ -107,11 +107,11 @@ class OfflineSources:
             raise self.scope_error
         return self.scope
 
-    async def read_approved_transcript(self, source):
+    async def read_approved_transcript(self, source, *, teacher):
         self.calls.append(("transcript", source))
         return self.transcript
 
-    async def read_synthetic_fixture(self, source):
+    async def read_synthetic_fixture(self, source, *, teacher):
         self.calls.append(("fixture", source))
         return self.fixture
 

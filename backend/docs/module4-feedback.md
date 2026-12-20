@@ -24,7 +24,7 @@ flowchart LR
     D -.-> ST["Compatible synthetic student result"]
 ```
 
-- `app/routes/feedback.py` mounts the draft generation and edit-validation routes. `app/services/feedback/api_dependencies.py` reuses the teacher-auth boundary and owned-rubric repository contract, and requires independently verified scope, approved transcript/evidence or confirmed blank, and an eligible synthetic snapshot.
+- `app/routes/feedback.py` mounts the draft generation and edit-validation routes. `app/services/feedback/api_dependencies.py` reuses the teacher-auth boundary and owned-rubric repository contract. When explicitly enabled, `app/services/feedback/supabase_sources.py` resolves current owned assessment, answer, transcript and rubric facts from Supabase and checks a separately enrolled synthetic snapshot. No existing answer is implicitly treated as synthetic.
 - `app/services/feedback/service.py` orchestrates trusted input preparation checks, strategy execution, output validation, and policy-controlled template fallback. The Strategy interface `FeedbackGenerator` is in `base.py`. The Simple Factory `create_feedback_generator` in `factory.py` selects `TemplateFeedbackGenerator` or `LLMFeedbackGenerator`. Consumers keep the same draft contract when switching strategies.
 - `llm.py` builds the provider-independent task with `prompts.py`. `llm_client.py` adapts it to a Gemini Developer API structured request, reads a bounded response, and extracts the text for the actual JSON parser. The provider sees the allowlisted question, approved transcript, criterion decisions and evidence. The provider has no write method for marks, approvals or results.
 - `app/schemas/feedback.py`, `app/schemas/feedback_api.py` and `validation.py` define the internal and public contracts, exact mark summaries, canonical fingerprints, and text, evidence, criterion and source checks. `ImmutableSyntheticCatalogue` in `synthetic_registry.py` matches separately enrolled immutable input against current authority.
@@ -40,6 +40,7 @@ The feedback-service factory reads these server-side settings when trusted route
 | Setting | Implemented rule |
 | --- | --- |
 | `FEEDBACK_MODE` | `template` by default, or `llm` for the direct strategy. |
+| `FEEDBACK_SYNTHETIC_REGISTRY_ENABLED` | Must be `true` to use the Supabase trusted-source adapter; unset or any other value leaves the endpoint fail-closed. |
 | `FEEDBACK_LLM_PROVIDER` | Defaults to `gemini`, the only allowed provider value. |
 | `FEEDBACK_LLM_BASE_URL` | Defaults to the installed Gemini Developer API base `https://generativelanguage.googleapis.com/v1beta`. Configuration validates this exact host and path. |
 | `FEEDBACK_LLM_MODEL` | Optional, defaults to `gemini-3-flash-preview`. The loader validates Gemini model ID syntax. Live model availability has a separate verification gate. |
@@ -49,6 +50,8 @@ The feedback-service factory reads these server-side settings when trusted route
 A caller of `load_feedback_settings` can explicitly enable shared `GEMINI_MODEL` and `GEMINI_API_KEY` fallback lookup. The installed API factory does not opt in. A supplied Module 4 override wins even when invalid. Invalid settings cause a safe 503 when that factory is reached. The API constructs an HTTPX client with `trust_env=False` and leaves the adapter's retry option at zero. An injected client may opt into one additional attempt through the `max_retries` constructor option. There is no retry environment variable.
 
 A deliberate template-only configuration uses `FEEDBACK_MODE=template`. For a separately authorized direct environment, configure `FEEDBACK_MODE=llm` and `FEEDBACK_LLM_API_KEY=<server-secret>`. Keep actual keys in the secret manager and out of source, frontend bundles, browser requests, fixtures and logs.
+
+The Supabase adapter also requires `SUPABASE_URL` and a backend-only `SUPABASE_SECRET_KEY` or `SUPABASE_SERVICE_ROLE_KEY`, plus migration `005_module4_synthetic_feedback_registry.sql`. The migration creates backend-only synthetic enrollment and current-access tables; it does not enroll existing assessment records. A scenario must be separately reviewed and enrolled as synthetic before it can be used. The adapter checks active teacher identity, assessment ownership, approved transcript version, current approved rubric version, current scenario revision and the exact enrolled input digest on reads. It does not infer a confirmed blank from an empty transcript; this database contract has no explicit blank-confirmation field.
 
 ## 4. API documentation
 
@@ -295,11 +298,13 @@ Phase 8 used Python 3.12.7, HTTPX 0.27.0 and 0.28.1, Node 24.14.1, TypeScript 5.
 
 The runner preserves installed imports and starts the actual offline guard. Node unit tests use the guard with `--test --test-reporter=tap tests/*.test.cjs`; TypeScript uses `--noEmit --incremental false --listFiles`. The controlled bridge uses local standard input/output and in-process ASGI. The demonstration uses `httpx.MockTransport` for direct Gemini-adapter tests and no live model call. Chromium uses synthetic records and local HTML. The evidence package contains exact launch commands and receipts for replay.
 
+The trusted Supabase source adapter has focused offline tests, runnable from `backend` with `python -m unittest discover -s tests -p "test_feedback_supabase_sources.py"`. These tests use an HTTPX mock transport and do not contact Supabase.
+
 Phase 8 executed all 430 distinct installed permanent tests, comprising 346 backend test identities under each HTTPX version and 84 frontend identities. The external combined P7-C01 frontend had 88 tests and full candidate TypeScript passed. Its 434 combined count includes the same 346 backend identities and is not an installed count. IR5 ran 22 controlled cases per HTTPX version. The 54 mounted installed-source checks and the 14-case P7-C01 run share four installed student checks. The P7-C01 run adds ten distinct candidate mounts.
 
 ## 8. Known limitations
 
-Authoritative upstream answer, approved transcript/evidence, exact rubric and marking sources are absent from the configured runtime. Effective production session lifecycle, runtime registry enrolment, shared original-candidate state and lifecycle, and actual assessment-page binding remain deferred. The three accepted P7-C01 shared source and test candidates are external. The store proposal guards tagged mark corrections and does not connect actual release.
+The Supabase adapter is opt-in and requires its migration and controlled synthetic enrollments; it does not enroll the existing sample or real assessment rows. Effective production session lifecycle, runtime registry enrollment, shared original-candidate state and lifecycle, and actual assessment-page binding remain deferred. The three accepted P7-C01 shared source and test candidates are external. The store proposal guards tagged mark corrections and does not connect actual release.
 
 Institutional approval and transactional publication remain unavailable. Durability, distributed consistency, restart, retention and capacity guarantees have not been established. Live Gemini execution, deployment, provider model availability and semantic feedback quality need separate controlled verification. No actual student data or live provider was used for this increment.
 

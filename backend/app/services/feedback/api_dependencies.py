@@ -68,7 +68,7 @@ class ApprovedFeedbackTranscript(BaseModel):
 
 
 class TrustedFeedbackSources(Protocol):
-    """Integration seam for ownership-scoped data absent from the current backend.
+    """Integration seam for independently verified assessment and registry data.
 
     Each call must resolve current facts independently of the request and any
     earlier read. Answer scope must use current server associations and versions.
@@ -81,14 +81,28 @@ class TrustedFeedbackSources(Protocol):
         self, *, assessment_id: str, question_id: str, answer_id: str, teacher_username: str,
     ) -> ExpectedFeedbackSource | None: ...
 
-    async def read_approved_transcript(self, source: ExpectedFeedbackSource) -> ApprovedFeedbackTranscript | None: ...
+    async def read_approved_transcript(
+        self, source: ExpectedFeedbackSource, *, teacher: SessionUserSchema,
+    ) -> ApprovedFeedbackTranscript | None: ...
 
-    async def read_synthetic_fixture(self, source: ExpectedFeedbackSource) -> FeedbackRequest | None: ...
+    async def read_synthetic_fixture(
+        self, source: ExpectedFeedbackSource, *, teacher: SessionUserSchema,
+    ) -> FeedbackRequest | None: ...
 
 
 def get_feedback_sources() -> TrustedFeedbackSources | None:
-    """No trusted server-side answer/transcript and fixture adapter is wired yet."""
-    return None
+    """Open the explicitly enabled Supabase adapter for controlled synthetic records."""
+    if os.environ.get("FEEDBACK_SYNTHETIC_REGISTRY_ENABLED", "").strip().lower() != "true":
+        return None
+
+    url = os.environ.get("SUPABASE_URL") or os.environ.get("NEXT_PUBLIC_SUPABASE_URL")
+    key = os.environ.get("SUPABASE_SECRET_KEY") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+    if not url or not key:
+        raise Error.SOURCES_UNAVAILABLE.exception()
+
+    from app.services.feedback.supabase_sources import SupabaseFeedbackSources
+
+    return SupabaseFeedbackSources(url, key)
 
 
 class ApprovedRubricReader(Protocol):
@@ -258,7 +272,7 @@ async def prepare_feedback(
     ):
         raise Error.SOURCE_VERSIONS_STALE.exception()
 
-    fixture = await read_trusted(sources.read_synthetic_fixture(source))
+    fixture = await read_trusted(sources.read_synthetic_fixture(source, teacher=teacher))
     if fixture is None:
         raise Error.FIXTURE_UNAVAILABLE.exception()
     try:
@@ -272,7 +286,7 @@ async def prepare_feedback(
     except ValueError:
         raise Error.SYNTHETIC_ONLY.exception() from None
 
-    transcript = await read_trusted(sources.read_approved_transcript(source))
+    transcript = await read_trusted(sources.read_approved_transcript(source, teacher=teacher))
     if transcript is None:
         raise Error.EVIDENCE_UNAVAILABLE.exception()
     if not isinstance(transcript, ApprovedFeedbackTranscript):
