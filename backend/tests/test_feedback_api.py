@@ -148,7 +148,7 @@ class FeedbackAPITests(unittest.IsolatedAsyncioTestCase):
         # Import the original auth/repository router without its process-env bootstrap.
         with patch("dotenv.load_dotenv", return_value=False):
             from app.routes import approved_rubrics
-        from app.services import approved_rubrics as repo_module
+        from app.services.rubric import approved_rubrics as repo_module
 
         self.enterContext(patch.object(repo_module, "_resolve_env_var", side_effect=SETTINGS.get))
         self.repo_class = repo_module.ApprovedRubricRepository

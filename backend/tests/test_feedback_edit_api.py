@@ -589,7 +589,7 @@ class FeedbackEditAPITests(unittest.IsolatedAsyncioTestCase):
 
     async def test_real_session_verification_at_the_mock_supabase_transport(self):
         from app.routes import approved_rubrics
-        from app.services import crypto_service, supabase_auth
+        from app.services.auth import crypto_service, supabase_auth
 
         calls = []
         db_role = "TEACHER"
