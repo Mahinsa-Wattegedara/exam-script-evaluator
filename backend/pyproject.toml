@@ -12,6 +12,8 @@ dependencies = [
     "langgraph-sdk==0.4.14",
     "langgraph-checkpoint-postgres==3.2.1",
     "psycopg[binary]>=3.2.0,<4",
+    "spade==4.1.4",
+    "greenlet>=3.1",
     "sqlalchemy>=2.0.36",
     "alembic>=1.14.0",
     "httpx>=0.28.0",
@@ -21,4 +23,3 @@ dependencies = [
     "python-multipart>=0.0.20",
     "Pillow>=11.0.0",
 ]
-

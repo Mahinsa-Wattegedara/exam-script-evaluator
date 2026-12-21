@@ -1,4 +1,4 @@
-import { TeacherAssessmentOverview } from "@/components/TeacherDashboard";
+import { TeacherAssessmentOverview } from "@/components/teacher/TeacherDashboard";
 
 export default function AssessmentsPage() {
   return <TeacherAssessmentOverview />;

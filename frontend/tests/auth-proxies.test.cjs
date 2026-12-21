@@ -107,6 +107,16 @@ test("protected proxy routes require ese_session_jwt cookie and forward Bearer t
       req: () => new Request("http://localhost/api/contract/validate", { method: "POST", body: JSON.stringify({}) }),
     },
     {
+      file: "app/api/evaluations/route.ts",
+      method: "POST",
+      req: () => new Request("http://localhost/api/evaluations", { method: "POST", body: JSON.stringify({ rubric_version: 1 }) }),
+    },
+    {
+      file: "app/api/evaluations/route.ts",
+      method: "GET",
+      req: () => new Request("http://localhost/api/evaluations?run_id=12345678-1234-4234-8234-123456789abc"),
+    },
+    {
       file: "app/api/admin/agent-demo/simulations/route.ts",
       method: "POST",
       req: () =>

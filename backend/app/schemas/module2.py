@@ -9,6 +9,11 @@ class RubricDraftRequest(BaseModel):
     pages: list[ScriptPageImagePayload] = Field(default_factory=list, max_length=10)
     text: str = Field(default="", max_length=100_000)
     assessmentId: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
+    previewOnly: bool = False
+
+
+class RubricSourcePreview(BaseModel):
+    transcript: str
 
 
 class ScoreGuide(BaseModel):

@@ -30,8 +30,9 @@ function path(assessmentId: string, questionId: string) {
   return `/api/rubric/approved/${encodeURIComponent(assessmentId)}/${encodeURIComponent(questionId)}`;
 }
 
-export async function loadApprovedRubric(assessmentId: string, questionId: string) {
-  return readResponse(await fetch(path(assessmentId, questionId), { cache: "no-store", signal: AbortSignal.timeout(35000) }));
+export async function loadApprovedRubric(assessmentId: string, questionId: string, version?: number) {
+  const url = path(assessmentId, questionId) + (version === undefined ? "" : `?version=${version}`);
+  return readResponse(await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(35000) }));
 }
 
 export async function archiveMarkingScheme(assessmentId: string, questionId?: string) {

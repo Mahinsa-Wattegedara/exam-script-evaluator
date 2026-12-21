@@ -1,4 +1,5 @@
-"""Contracts for the temporary, deterministic multi-agent evaluation demo."""
+"""FIPA ACL contracts and live events for the Admin agent demo."""
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -45,14 +46,23 @@ class AgentResult(StrictSchema):
 
 
 class FipaAclMessage(StrictSchema):
-    id: str
+    message_id: str
     workflow_stage: Literal["PEER_EXCHANGE", "REVISION"]
-    performative: Literal["INFORM", "PROPOSE"]
+    performative: Literal["inform", "propose"]
+    sender: str
+    receiver: str
     sender_role: Literal["EVALUATOR_A", "EVALUATOR_B"]
     receiver_role: Literal["EVALUATOR_A", "EVALUATOR_B"]
-    timestamp_utc: str
+    content: dict[str, Any]
+    language: str
+    ontology: str
+    protocol: str
+    conversation_id: str
+    reply_with: str
+    in_reply_to: str | None = None
+    reply_by: datetime | None = None
+    timestamp_utc: datetime
     idempotency_key: str
-    payload: dict[str, Any]
 
 
 class TokenTotals(StrictSchema):
@@ -69,9 +79,30 @@ class SimulationSummary(StrictSchema):
     cost_usd: float
 
 
-class AgentDemoResponse(StrictSchema):
+class AgentDemoStartedEvent(StrictSchema):
+    event: Literal["started"] = "started"
+    run_id: str
+    scenario_id: ScenarioId
+    ablation_mode: AblationMode
+
+
+class AgentDemoMessageEvent(StrictSchema):
+    event: Literal["message"] = "message"
+    run_id: str
+    sequence: int
+    message: FipaAclMessage
+
+
+class AgentDemoCompletedEvent(StrictSchema):
+    event: Literal["completed"] = "completed"
+    run_id: str
     scenario_id: ScenarioId
     ablation_mode: AblationMode
     agents: list[AgentResult]
-    messages: list[FipaAclMessage]
     summary: SimulationSummary
+
+
+class AgentDemoErrorEvent(StrictSchema):
+    event: Literal["error"] = "error"
+    run_id: str
+    error: str

@@ -1,15 +1,15 @@
 import json
 import os
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
 from app.main import app
 from app.schemas.auth import RegisterRequestSchema, SessionUserSchema
-from app.services.crypto_service import encrypt_aes256, hash_password, sign_session_jwt
-from app.services.script_storage import BUCKET
-from app.services.supabase_auth import (
+from app.services.auth.crypto_service import encrypt_aes256, hash_password, sign_session_jwt
+from app.services.storage.script_storage import BUCKET
+from app.services.auth.supabase_auth import (
     GENERIC_RESET_MESSAGE,
     authenticate_with_supabase,
     register_user_in_supabase,
@@ -81,7 +81,7 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
         transport = httpx.MockTransport(handler)
         return (
             patch(
-                "app.services.supabase_auth.httpx.AsyncClient",
+                "app.services.auth.supabase_auth.httpx.AsyncClient",
                 side_effect=lambda *args, **kwargs: real_async_client(transport=transport),
             ),
             created_users,
@@ -200,7 +200,16 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
         admin_tok = sign_session_jwt(SessionUserSchema(username="admin", displayName="Admin", role="ADMIN"))
 
         patcher, _ = self._mock_auth_client(users, assessments)
-        with patcher, patch("app.main.review_configured", return_value=False):
+        store = Mock()
+        store.create_run = AsyncMock()
+        store.insert_message = AsyncMock()
+        store.complete_run = AsyncMock()
+        store.fail_run = AsyncMock()
+        with (
+            patcher,
+            patch("app.main.review_configured", return_value=False),
+            patch("app.main.AgentDemoStore", return_value=store),
+        ):
             # 1. draft-from-script: unauthenticated -> 401, student -> 403 even when review_configured() is False
             draft_body = {"text": "Q1. Define encapsulation [2 marks]", "assessmentId": "asm-owned-by-silva"}
             self.assertEqual((await self.client.post("/api/v1/module2/rubric/draft-from-script", json=draft_body)).status_code, 401)
@@ -217,7 +226,9 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(res_other.status_code, 403)
 
             # Owner teacher succeeds; and any teacher succeeds when assessmentId doesn't exist yet (e.g., asm-mid-2026)
-            with patch("app.main.create_rubric_draft", new_callable=AsyncMock) as mock_draft:
+            with patch("app.main.create_rubric_draft", new_callable=AsyncMock) as mock_draft, patch(
+                "app.main.save_marking_scheme_source", new_callable=AsyncMock, side_effect=lambda payload, _username: payload
+            ) as mock_save:
                 from app.schemas.module2 import RubricDraftResponse
                 mock_draft.return_value = RubricDraftResponse(
                     questions=draft()["questions"],
@@ -236,6 +247,7 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
                     headers={"Authorization": f"Bearer {t2_tok}"},
                 )
                 self.assertEqual(ok_new_asm.status_code, 200)
+                self.assertEqual(mock_save.await_count, 2)
 
             # 2. contract/validate requires TEACHER
             contract_json = sample_contract()
@@ -417,7 +429,7 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
         }
 
         with patch(
-            "app.services.supabase_auth.httpx.AsyncClient",
+            "app.services.auth.supabase_auth.httpx.AsyncClient",
             side_effect=lambda *args, **kwargs: real_async_client(transport=transport),
         ), patch(
             "app.routes.script_storage.httpx.AsyncClient",
@@ -486,10 +498,10 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
         real_async_client = httpx.AsyncClient
         transport = httpx.MockTransport(permissive_handler)
         with patch(
-            "app.services.supabase_auth.httpx.AsyncClient",
+            "app.services.auth.supabase_auth.httpx.AsyncClient",
             side_effect=lambda *args, **kwargs: real_async_client(transport=transport),
         ), patch(
-            "app.services.supabase_auth.send_password_reset_email",
+            "app.services.auth.supabase_auth.send_password_reset_email",
             new_callable=AsyncMock,
         ) as mock_send_email:
             for wild, expected_enc in (("%", "%5C%25"), ("_", "%5C_"), ("a\\b", "a%5C%5Cb")):
@@ -607,7 +619,7 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
         teacher_tok = sign_session_jwt(SessionUserSchema(username="teacher.01", displayName="Teacher 01", role="TEACHER"))
 
         with patch(
-            "app.services.supabase_auth.httpx.AsyncClient",
+            "app.services.auth.supabase_auth.httpx.AsyncClient",
             side_effect=lambda *args, **kwargs: real_async_client(transport=transport),
         ):
             # 2. Forgot password is rejected for non-demo TEACHER accounts
@@ -657,6 +669,37 @@ class SessionValidationAndOwnershipTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(ok_del.status_code, 200)
             self.assertNotIn("dr.perera", users)
+
+    async def test_login_role_mismatch_returns_generic_invalid_credentials_error(self):
+        admin_row = {
+            "user_id": "uid-admin",
+            "username": "admin",
+            "email": "admin@uom.lk",
+            "display_name": "System Administrator",
+            "role": "ADMIN",
+            "is_active": True,
+            "password_hash": hash_password("Admin@123"),
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/rest/v1/app_users" and request.method == "GET":
+                return httpx.Response(200, json=[dict(admin_row)])
+            return httpx.Response(404)
+
+        real_async_client = httpx.AsyncClient
+        transport = httpx.MockTransport(handler)
+        with patch(
+            "app.services.auth.supabase_auth.httpx.AsyncClient",
+            side_effect=lambda *args, **kwargs: real_async_client(transport=transport),
+        ):
+            ok, user, token, err = await authenticate_with_supabase("admin", "Admin@123", "TEACHER")
+            self.assertFalse(ok)
+            self.assertIsNone(user)
+            self.assertIsNone(token)
+            self.assertEqual(err, "Invalid username or password.")
+            self.assertNotIn("ADMIN", err)
+            self.assertNotIn("TEACHER", err)
+            self.assertNotIn("admin", err.lower())
 
 
 if __name__ == "__main__":

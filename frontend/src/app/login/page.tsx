@@ -1,7 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { LoginView } from "@/components/LoginView";
+import { LoginView } from "@/components/auth/LoginView";
 import { useStore } from "@/lib/store";
 
 export default function LoginPage() {

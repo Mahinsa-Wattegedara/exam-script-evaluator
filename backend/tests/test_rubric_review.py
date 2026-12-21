@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 from fastapi import HTTPException
 from langgraph.checkpoint.memory import InMemorySaver
 
-from app.services.rubric_review import review_progress, start_review
+from app.services.rubric.rubric_review import review_progress, start_review
 
 
 class RubricReviewTests(unittest.IsolatedAsyncioTestCase):
@@ -32,7 +32,7 @@ class RubricReviewTests(unittest.IsolatedAsyncioTestCase):
             )]
 
         repo = SimpleNamespace(read=read)
-        with patch("app.services.rubric_review.review_database", test_database):
+        with patch("app.services.rubric.rubric_review.review_database", test_database):
             review_id = await start_review("teacher", "assessment", ["q1", "q2"])
             with self.assertRaises(HTTPException) as denied:
                 await review_progress(review_id, "teacher", repo, "q1")
@@ -75,7 +75,7 @@ class RubricReviewTests(unittest.IsolatedAsyncioTestCase):
             return [approvals[question_id]]
 
         repo = SimpleNamespace(read=read)
-        with patch("app.services.rubric_review.review_database", test_database):
+        with patch("app.services.rubric.rubric_review.review_database", test_database):
             review_id = await start_review("teacher", "assessment", ["q1", "q2"])
             approvals["q1"] = approval("q1", 1, now + timedelta(minutes=1))
             approvals["q2"] = approval("q2", 1, now - timedelta(minutes=1))

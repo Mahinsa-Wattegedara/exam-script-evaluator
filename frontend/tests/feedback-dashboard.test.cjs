@@ -44,7 +44,7 @@ function loadDashboard(boundary = {}) {
   return {
     ...load(path.join(sourceRoot, "lib/feedback-dashboard-binding.ts")),
     ...load(path.join(sourceRoot, "lib/feedback-draft-state.ts")),
-    ...load(path.join(sourceRoot, "components/TeacherDashboard.tsx")),
+    ...load(path.join(sourceRoot, "components/teacher/TeacherDashboard.tsx")),
   };
 }
 

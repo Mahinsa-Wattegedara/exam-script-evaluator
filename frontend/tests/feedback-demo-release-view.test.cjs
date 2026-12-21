@@ -29,8 +29,8 @@ function renderStudent({ state, studentId = "isolated-student-a", overrides = {}
         state, user: { role: "STUDENT", username: studentId, studentId, displayName: "Controlled learner" },
         actions: { submitReviewRequest: () => assert.fail("Rendering should not submit a review") },
       }) };
-      if (name === "@/components/PageImage") return { RegionCrop: () => React.createElement("div", null, "Controlled crop") };
-      if (name === "@/components/ui") return load("components/ui.tsx");
+      if (name === "@/components/scripts/PageImage") return { RegionCrop: () => React.createElement("div", null, "Controlled crop") };
+      if (name === "@/components/shared/ui") return load("components/shared/ui.tsx");
       if (name === "@/lib/logic") return load("lib/logic.ts");
       if (name === "./mock-ocr") return load("lib/mock-ocr.ts");
       if (name === "./sample-layout.json") return JSON.parse(fs.readFileSync(path.join(__dirname, "../src/lib/sample-layout.json"), "utf8"));
@@ -40,7 +40,7 @@ function renderStudent({ state, studentId = "isolated-student-a", overrides = {}
     cache.set(relative, exports);
     return exports;
   }
-  return renderToStaticMarkup(React.createElement(load("components/StudentDashboard.tsx").StudentDashboard));
+  return renderToStaticMarkup(React.createElement(load("components/student/StudentDashboard.tsx").StudentDashboard));
 }
 
 function result(feedbackText, extra = {}) {
