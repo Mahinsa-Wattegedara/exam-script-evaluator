@@ -57,7 +57,7 @@ class ApprovedRubricRepository:
         })
         return ArchiveMarkingSchemeResponse.model_validate(data)
 
-    async def _question(self, assessment_id: str, question_id: str, username: str) -> str:
+    async def require_owned_assessment(self, assessment_id: str, username: str) -> None:
         users = await self._request("GET", "/app_users", params={
             "username": f"eq.{username}", "role": "eq.TEACHER", "is_active": "eq.true", "select": "user_id",
         })
@@ -68,6 +68,9 @@ class ApprovedRubricRepository:
         })
         if not assessments:
             raise HTTPException(404, "Assessment or approved rubric not found.")
+
+    async def _question(self, assessment_id: str, question_id: str, username: str) -> str:
+        await self.require_owned_assessment(assessment_id, username)
         questions = await self._request("GET", "/questions", params={
             "assessment_id": f"eq.{assessment_id}", "external_question_id": f"eq.{question_id}", "select": "question_id",
         })
