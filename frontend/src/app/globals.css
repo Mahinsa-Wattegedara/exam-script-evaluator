@@ -237,6 +237,10 @@ h6 {
   color: var(--deep);
 }
 
+.teacher-workspace-pill {
+  border-radius: 0.65rem;
+}
+
 .teacher-nav-active {
   box-shadow: 0 4px 14px rgb(29 232 177 / 20%);
 }
