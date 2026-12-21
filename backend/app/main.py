@@ -65,7 +65,9 @@ from app.services.auth.supabase_auth import (
     verify_assessment_ownership_if_exists,
 )
 from app.routes.approved_rubrics import Repository, Teacher, require_teacher, router as approved_rubrics_router
+from app.routes.evaluations import router as evaluations_router
 from app.routes.script_storage import require_admin, router as script_storage_router
+from app.routes.feedback import router as feedback_router
 
 # Load environment variables from backend/.env or frontend/.env without overriding process env vars
 backend_env = Path(__file__).resolve().parent.parent / ".env"
@@ -91,7 +93,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(approved_rubrics_router)
+app.include_router(evaluations_router)
 app.include_router(script_storage_router)
+app.include_router(feedback_router)
 
 
 @app.post("/api/v1/module2/rubric/draft-from-script", response_model=RubricDraftResponse | RubricSourcePreview)

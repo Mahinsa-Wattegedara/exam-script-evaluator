@@ -1,7 +1,12 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { Badge, fmtTime } from "@/components/ui";
+import { useLayoutEffect, useState } from "react";
+import { FeedbackPreview } from "@/components/FeedbackPreview";
+import {
+  buildFeedbackDashboardSelection, currentFeedbackQuestion, currentFeedbackRubric, resolveFeedbackDashboardContext,
+} from "@/lib/feedback-dashboard-binding";
+import type { FeedbackDashboardSources } from "@/lib/feedback-dashboard-binding";
+import { Badge, fmtTime } from "@/components/shared/ui";
 import { STAGES, orderedImages, scriptStage, scriptStatus } from "@/lib/logic";
 import { getPartialOptions, useStore } from "@/lib/store";
 import type { StudentReviewRequest } from "@/lib/types";
@@ -129,16 +134,18 @@ function PendingReviewRow({
   );
 }
 
-export function TeacherAssessmentOverview() {
-  const { state, actions } = useStore();
+export function TeacherAssessmentOverview({ feedbackSources }: { feedbackSources?: FeedbackDashboardSources } = {}) {
+  const { state, actions, user } = useStore();
   const [activeTab, setActiveTab] = useState<"ALL" | "ACTIVE" | "RELEASED">("ALL");
   const [schemeOpen, setSchemeOpen] = useState(false);
-  const [releaseStudentId, setReleaseStudentId] = useState("245001K");
+  const [releaseStudentId, setReleaseStudentId] = useState("");
   const [newReleasedMark, setNewReleasedMark] = useState("");
-  const [criterionStatus, setCriterionStatus] = useState<
-    Record<string, "" | "COVERED" | "PARTIAL" | "MISSING">
-  >({});
-  const [partialMarks, setPartialMarks] = useState<Record<string, number | undefined>>({});
+  type Coverage = "" | "COVERED" | "PARTIAL" | "MISSING";
+  const [marking, setMarking] = useState<{
+    scope: string;
+    criterionStatuses: Record<string, Coverage>;
+    partialMarks: Record<string, number | undefined>;
+  }>({ scope: "", criterionStatuses: {}, partialMarks: {} });
   const [releaseMessage, setReleaseMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
 
   const { answers, scripts, assessment } = state;
@@ -150,127 +157,36 @@ export function TeacherAssessmentOverview() {
   const isReleased = Object.keys(state.studentResults || {}).length > 0;
   const pendingReviews = state.reviewRequests.filter((r) => r.status === "PENDING_TEACHER_REVIEW");
 
-  const q1 = state.assessment.questions[0];
-  const approvedQ1Rubric = q1
-    ? state.rubrics
-        .filter((r) => r.questionId === q1.id && r.approved)
-        .sort((a, b) => b.version - a.version)[0]
-    : undefined;
+  const q1 = currentFeedbackQuestion(assessment);
+  const approvedQ1Rubric = q1 ? currentFeedbackRubric(state.rubrics, q1.id) : undefined;
   const q1Criteria = approvedQ1Rubric?.criteria ?? [];
-  const chosenCriterionStatusCount = q1Criteria.filter((criterion) => Boolean(criterionStatus[criterion.id])).length;
   const normalizedReleaseStudentId = releaseStudentId.trim();
+  const context = resolveFeedbackDashboardContext(state, normalizedReleaseStudentId, user, feedbackSources);
+  const markingScope = context.status === "ready"
+    ? JSON.stringify([context.sourceIdentity, context.sessionScope])
+    : JSON.stringify([context.reason, normalizedReleaseStudentId, assessment.id, q1?.id, approvedQ1Rubric?.rubricId,
+        approvedQ1Rubric?.version, user?.username, user?.role, feedbackSources?.session?.epoch]);
+  const decisions = marking.scope === markingScope ? marking : { scope: markingScope, criterionStatuses: {}, partialMarks: {} };
+  const { criterionStatuses: criterionStatus, partialMarks } = decisions;
+  const selection = buildFeedbackDashboardSelection(context, decisions);
+  const chosenCriterionStatusCount = q1Criteria.filter((criterion) => Boolean(criterionStatus[criterion.id])).length;
+
+  // Scope marks to the committed source. A changed render already hides previous decisions.
+  useLayoutEffect(() => {
+    setMarking((current) => current.scope === markingScope
+      ? current
+      : { scope: markingScope, criterionStatuses: {}, partialMarks: {} });
+  }, [markingScope]);
+
   const existingQ1Results = normalizedReleaseStudentId
     ? (state.studentResults[normalizedReleaseStudentId] ?? []).filter((r) => r.questionId === q1?.id)
     : [];
-  const hasReleasedQ1 = existingQ1Results.length > 0;
   const latestQ1Result = existingQ1Results.reduce<(typeof existingQ1Results)[number] | undefined>(
     (latest, result) => (!latest || result.resultVersion > latest.resultVersion ? result : latest),
     undefined,
   );
-  const releaseReady =
-    q1Criteria.length > 0 &&
-    q1Criteria.every((criterion) => {
-      const status = criterionStatus[criterion.id];
-      if (status === "COVERED" || status === "MISSING") return true;
-      if (status !== "PARTIAL") return false;
-      const options = getPartialOptions(criterion);
-      return options.length > 0 && options.includes(partialMarks[criterion.id] ?? Number.NaN);
-    });
-  const releaseDisabledReason = !normalizedReleaseStudentId
-    ? "Enter a student ID to release Q1."
-    : hasReleasedQ1
-      ? `Q1 has already been released to ${normalizedReleaseStudentId}. Use Update released mark to change the result.`
-      : !approvedQ1Rubric
-        ? "Approve a Q1 marking scheme before releasing results."
-        : !q1Criteria.length
-          ? "The approved Q1 marking scheme has no criteria to release."
-          : !releaseReady
-            ? "Choose a valid status for every criterion and an allowed mark for each Partial status."
-            : "";
-  const showReleaseDisabledHint = Boolean(releaseDisabledReason) &&
-    !(releaseMessage?.type === "success" && hasReleasedQ1);
-
-  useEffect(() => {
-    const criteriaById = new Map(q1Criteria.map((criterion) => [criterion.id, criterion]));
-    const invalidStatusIds = new Set<string>();
-    for (const [criterionId, status] of Object.entries(criterionStatus)) {
-      const criterion = criteriaById.get(criterionId);
-      if (
-        !criterion ||
-        (status !== "" && status !== "COVERED" && status !== "PARTIAL" && status !== "MISSING") ||
-        (status === "PARTIAL" && getPartialOptions(criterion).length === 0)
-      ) {
-        invalidStatusIds.add(criterionId);
-      }
-    }
-    const invalidPartialIds = new Set<string>();
-    for (const [criterionId, mark] of Object.entries(partialMarks)) {
-      const criterion = criteriaById.get(criterionId);
-      if (
-        !criterion ||
-        criterionStatus[criterionId] !== "PARTIAL" ||
-        (mark !== undefined && !getPartialOptions(criterion).includes(mark))
-      ) {
-        invalidPartialIds.add(criterionId);
-        if (criterionStatus[criterionId] === "PARTIAL" && mark !== undefined) {
-          invalidStatusIds.add(criterionId);
-        }
-      }
-    }
-
-    if (invalidStatusIds.size) {
-      setCriterionStatus((current) => {
-        let changed = false;
-        const next = { ...current };
-        for (const criterionId of invalidStatusIds) {
-          if (next[criterionId] !== "") {
-            next[criterionId] = "";
-            changed = true;
-          }
-        }
-        return changed ? next : current;
-      });
-    }
-    if (invalidPartialIds.size) {
-      setPartialMarks((current) => {
-        let changed = false;
-        const next = { ...current };
-        for (const criterionId of invalidPartialIds) {
-          if (criterionId in next) {
-            delete next[criterionId];
-            changed = true;
-          }
-        }
-        return changed ? next : current;
-      });
-    }
-  }, [q1Criteria, criterionStatus, partialMarks]);
-
   function clearReleaseMessage() {
     setReleaseMessage(null);
-  }
-
-  function handleRelease() {
-    const result = actions.releaseResult(normalizedReleaseStudentId, criterionStatus, partialMarks);
-    if (!result.ok) {
-      setReleaseMessage({ type: "error", text: result.error || "Q1 could not be released." });
-      return;
-    }
-    const awardedMarks = q1Criteria.reduce((sum, criterion) => {
-      const status = criterionStatus[criterion.id];
-      return sum + (
-        status === "COVERED"
-          ? criterion.maxMarks
-          : status === "PARTIAL"
-            ? partialMarks[criterion.id] ?? 0
-            : 0
-      );
-    }, 0);
-    const maxMarks = q1Criteria.reduce((sum, criterion) => sum + criterion.maxMarks, 0);
-    setReleaseMessage({
-      type: "success",
-      text: `Q1 released to ${normalizedReleaseStudentId}: ${Number(awardedMarks.toFixed(2))}/${Number(maxMarks.toFixed(2))}`,
-    });
   }
 
   function handleReviseReleasedMark() {
@@ -432,9 +348,8 @@ export function TeacherAssessmentOverview() {
               </label>
               <button
                 type="button"
-                onClick={handleRelease}
-                disabled={Boolean(releaseDisabledReason)}
-                title={releaseDisabledReason || undefined}
+                disabled
+                aria-describedby="feedback-release-restriction"
                 className="inline-flex h-12 shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-primary px-5 text-sm font-semibold text-deep shadow-sm hover:bg-primary-hover transition disabled:opacity-50"
               >
                 Release
@@ -475,13 +390,11 @@ export function TeacherAssessmentOverview() {
           </div>
             </div>
           </div>
-          {(showReleaseDisabledHint || releaseMessage) && (
+          <p id="feedback-release-restriction" className="text-xs text-secondary">
+            Releasing new results is unavailable until Phase 7.
+          </p>
+          {releaseMessage && (
             <div className="space-y-2">
-              {showReleaseDisabledHint && (
-                <p className="text-xs text-secondary" role="status">
-                  {releaseDisabledReason}
-                </p>
-              )}
               {releaseMessage && (
                 <div
                   className={`flex items-start justify-between gap-3 rounded-xl border p-3 text-sm ${
@@ -554,11 +467,10 @@ export function TeacherAssessmentOverview() {
                       onChange={(e) => {
                         const nextStatus = e.target.value as "" | "COVERED" | "PARTIAL" | "MISSING";
                         clearReleaseMessage();
-                        setCriterionStatus((prev) => ({ ...prev, [c.id]: nextStatus }));
-                        setPartialMarks((prev) => {
-                          const next = { ...prev };
-                          delete next[c.id];
-                          return next;
+                        setMarking({
+                          scope: markingScope,
+                          criterionStatuses: { ...criterionStatus, [c.id]: nextStatus },
+                          partialMarks: { ...partialMarks, [c.id]: undefined },
                         });
                       }}
                       aria-label={`Status for criterion ${c.id}`}
@@ -582,10 +494,11 @@ export function TeacherAssessmentOverview() {
                           onChange={(e) => {
                             clearReleaseMessage();
                             const value = e.target.value;
-                            setPartialMarks((prev) => ({
-                              ...prev,
-                              [c.id]: value === "" ? undefined : Number(value),
-                            }));
+                            setMarking({
+                              scope: markingScope,
+                              criterionStatuses: criterionStatus,
+                              partialMarks: { ...partialMarks, [c.id]: partialOptions.find((mark) => String(mark) === value) },
+                            });
                           }}
                           aria-label={`Partial mark for criterion ${c.id}`}
                           className="h-9 min-w-[10rem] rounded-xl border border-border bg-white px-3 text-sm text-ink shadow-sm focus:outline-none focus:ring-2 focus:ring-primary-text/30"
@@ -605,6 +518,8 @@ export function TeacherAssessmentOverview() {
           )}
         </div>
       </div>
+
+      <FeedbackPreview selection={selection} />
 
       <div className="rounded-2xl border border-border bg-white p-6 shadow-sm">
         <div className="font-heading text-lg font-semibold text-ink">

@@ -18,11 +18,6 @@ def create_ocr_provider(provider_name: str | None = None) -> VisionOcrProvider:
         return AnthropicVisionAdapter()
     if selected == "openai":
         return OpenAiCompatibleVisionAdapter(provider_name="openai")
-    if selected == "openrouter":
-        return OpenAiCompatibleVisionAdapter(
-            provider_name="openrouter",
-            default_base_url="https://openrouter.ai/api/v1",
-        )
     if selected in ("ollama", "local"):
         return OpenAiCompatibleVisionAdapter(
             provider_name="ollama",
@@ -32,7 +27,7 @@ def create_ocr_provider(provider_name: str | None = None) -> VisionOcrProvider:
         )
 
     raise ValueError(
-        f"Unsupported OCR_PROVIDER '{selected}'. Supported values: gemini, anthropic, openai, openrouter, ollama."
+        f"Unsupported OCR_PROVIDER '{selected}'. Supported values: gemini, anthropic, openai, ollama."
     )
 
 

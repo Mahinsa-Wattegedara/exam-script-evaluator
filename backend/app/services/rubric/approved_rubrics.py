@@ -57,7 +57,7 @@ class ApprovedRubricRepository:
         })
         return ArchiveMarkingSchemeResponse.model_validate(data)
 
-    async def _question(self, assessment_id: str, question_id: str, username: str) -> str:
+    async def require_owned_assessment(self, assessment_id: str, username: str) -> None:
         users = await self._request("GET", "/app_users", params={
             "username": f"eq.{username}", "role": "eq.TEACHER", "is_active": "eq.true", "select": "user_id",
         })
@@ -68,11 +68,16 @@ class ApprovedRubricRepository:
         })
         if not assessments:
             raise HTTPException(404, "Assessment or approved rubric not found.")
+
+    async def _question(self, assessment_id: str, question_id: str, username: str) -> str:
+        await self.require_owned_assessment(assessment_id, username)
         questions = await self._request("GET", "/questions", params={
             "assessment_id": f"eq.{assessment_id}", "external_question_id": f"eq.{question_id}", "select": "question_id",
         })
         if not questions:
             raise HTTPException(404, "Assessment or approved rubric not found.")
+        if len(questions) != 1:
+            raise HTTPException(409, "The approved rubric's question is ambiguous.")
         return questions[0]["question_id"]
 
     async def read(self, assessment_id: str, question_id: str, username: str, version: int | None = None, latest=False):
@@ -81,9 +86,13 @@ class ApprovedRubricRepository:
                   "select": "rubric_id,version,approved_at,approved_by_username,approved_snapshot"}
         if version is not None:
             params["version"] = f"eq.{version}"
-        if latest or version is not None:
+        if version is not None:
+            params["limit"] = "2"
+        elif latest:
             params["limit"] = "1"
         rows = await self._request("GET", "/rubrics", params=params)
+        if version is not None and len(rows) > 1:
+            raise HTTPException(409, "The requested approved rubric version is ambiguous.")
         if not rows and (latest or version is not None):
             raise HTTPException(404, "Approved rubric version not found.")
         if any(not row.get("approved_snapshot") for row in rows):

@@ -1,0 +1,38 @@
+"""Teacher API for starting and reading Module 2 evaluation runs."""
+
+import re
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException
+
+from app.routes.approved_rubrics import Repository, Teacher
+from app.schemas.evaluation import EvaluationRun, StartEvaluation
+from app.services.evaluation_runs import EvaluationRunStore, enqueue_evaluation
+
+router = APIRouter(prefix="/api/v1/module2/evaluations", tags=["Independent evaluation"])
+
+
+@router.post("", response_model=EvaluationRun, status_code=202)
+async def start(payload: StartEvaluation, teacher: Teacher, rubrics: Repository) -> EvaluationRun:
+    answer = payload.answer
+    if answer.approval_status != "APPROVED" or answer.routing_status != "READY_FOR_AI":
+        raise HTTPException(422, "An approved AnswerReady transcript routed to AI is required.")
+    if not all(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", value) for value in (
+        answer.assessment_id, answer.question_id,
+    )):
+        raise HTTPException(422, "The answer must specify valid assessment and question IDs.")
+
+    versions = await rubrics.read(answer.assessment_id, answer.question_id, teacher.username, version=payload.rubric_version)
+    if len(versions) != 1:
+        raise HTTPException(409, "The requested rubric version is ambiguous.")
+    store = EvaluationRunStore(rubrics.client, teacher.username)
+    return await enqueue_evaluation(store, payload, versions[0])
+
+
+@router.get("/{run_id}", response_model=EvaluationRun)
+async def get(run_id: UUID, teacher: Teacher, rubrics: Repository) -> EvaluationRun:
+    run = await EvaluationRunStore(rubrics.client, teacher.username).get(run_id)
+    if run is None:
+        raise HTTPException(404, "Evaluation run not found.")
+    await rubrics.require_owned_assessment(run.request_snapshot.answer.assessment_id, teacher.username)
+    return run.summary()
