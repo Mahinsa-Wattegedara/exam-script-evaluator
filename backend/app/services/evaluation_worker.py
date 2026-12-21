@@ -7,6 +7,7 @@ from uuid import uuid4
 import httpx
 from fastapi import HTTPException
 
+from app.services.evaluation_graph import grading_graph
 from app.services.evaluation_providers import create_evaluation_provider
 from app.services.evaluation_runs import EvaluationRunStore
 from app.services.evaluators import Evaluator
@@ -25,10 +26,9 @@ async def process_next_evaluation(store: EvaluationRunStore, evaluator: Evaluato
     outcomes = None
     failure = None
     try:
-        async with asyncio.timeout(JOB_TIMEOUT_SECONDS), asyncio.TaskGroup() as group:
-            a = group.create_task(evaluator.mark("A", request, rubric))
-            b = group.create_task(evaluator.mark("B", request, rubric))
-        outcomes = (a.result(), b.result())
+        async with asyncio.timeout(JOB_TIMEOUT_SECONDS):
+            result = await grading_graph.ainvoke({"request": request, "rubric": rubric}, context=evaluator)
+        outcomes = result["outcomes"]
         if any(outcome.judgment is None for outcome in outcomes):
             failure = "EVALUATOR_FAILED"
     except TimeoutError:
