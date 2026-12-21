@@ -1,3 +1,4 @@
+import asyncio
 import json
 from decimal import Decimal
 import unittest
@@ -179,6 +180,36 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(a["attempts"][0]["output_tokens"], 25)
         self.assertEqual(a["attempts"][0]["model_id"], "gemini-3.5-flash-lite")
         self.assertEqual(b["attempts"][0]["model_id"], "gemini-3.8-flash")
+
+    async def test_worker_starts_both_roles_and_waits_for_the_slower_role(self):
+        await enqueue_evaluation(self.store, self.request, self.rubric)
+        a_started = asyncio.Event()
+        b_finished = asyncio.Event()
+        release_a = asyncio.Event()
+        mark = self.evaluator.mark
+
+        async def staggered_mark(role, request, rubric):
+            if role == "A":
+                a_started.set()
+                await release_a.wait()
+                return await mark(role, request, rubric)
+            await a_started.wait()
+            outcome = await mark(role, request, rubric)
+            b_finished.set()
+            return outcome
+
+        with patch.object(self.evaluator, "mark", side_effect=staggered_mark):
+            async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+                tasks.create_task(process_next_evaluation(self.worker_store, self.evaluator))
+                await b_finished.wait()
+                pending = (await self.store.get(self.request.run_id)).summary()
+                self.assertEqual(pending.status, "RUNNING")
+                self.assertIsNone(pending.initial)
+                release_a.set()
+
+        completed = (await self.store.get(self.request.run_id)).summary()
+        self.assertEqual([item.role for item in completed.initial], ["A", "B"])
+        self.assertEqual(len(self.model_calls), 2)
 
     async def test_invalid_evidence_retries_once_then_records_failure_with_no_mark(self):
         self.invalid_a = True

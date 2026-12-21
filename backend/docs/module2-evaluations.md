@@ -4,6 +4,16 @@ Evaluator A checks criterion coverage. Evaluator B checks claims and omissions.
 Each receives its own direct Gemini request with the same approved rubric and
 transcript. Both apply the approved scores and accept valid paraphrases.
 
+## Initial grading orchestration
+
+The worker claims one Supabase job and invokes the LangGraph workflow in
+`app/services/evaluation_graph.py`. Two parallel nodes receive only the approved
+input snapshots. Each calls the Python evaluator for its own role. The collection
+node waits for both outcomes and returns them in A, B order to the worker for
+one database write. Supabase owns queue recovery. The graph has no persistent
+checkpointer and does not retry model calls outside the evaluator's retry policy.
+Controlled revisions still use the separate Module 3 handoff below.
+
 ## Run a sample
 
 1. Apply `007_module2_evaluation_runs.sql` and then
