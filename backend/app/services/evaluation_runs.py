@@ -1,6 +1,5 @@
 """Commit evaluator pairs and expose the controlled Module 3 handoff."""
 
-import asyncio
 from datetime import datetime
 from uuid import UUID
 
@@ -12,6 +11,7 @@ from app.schemas.approved_rubric import ApprovedRubricResponse
 from app.schemas.evaluation import (
     DisputePacket, EvaluationRun, EvaluatorOutcome, QueueFailure, QueueStatus, StartEvaluation,
 )
+from app.services.evaluation_graph import grading_graph
 from app.services.evaluation_validation import validate_inputs, validate_packets
 from app.services.evaluators import Evaluator
 from app.services.ocr.providers.base import resolve_env_var
@@ -181,6 +181,8 @@ async def revise_evaluation(
         if run.revision_packets == (packet_a, packet_b):
             return run.summary()
         raise HTTPException(409, "This run already has a revision round.")
+    if run.queue_status != "COMPLETED" or run.initial is None or tuple(o.role for o in run.initial) != ("A", "B"):
+        raise HTTPException(409, "A completed initial pair in A, B order is required.")
     try:
         validate_packets(run.summary(), packet_a, packet_b)
     except ValueError as exc:
@@ -196,9 +198,13 @@ async def revise_evaluation(
             if current is not None and current.revision_packets == (packet_a, packet_b):
                 return current.summary()
         raise
-    request, rubric = run.request_snapshot, run.rubric_snapshot
-    a, b = await asyncio.gather(
-        evaluator.mark("A", request, rubric, own_initial=run.initial[0].judgment, packet=packet_a),
-        evaluator.mark("B", request, rubric, own_initial=run.initial[1].judgment, packet=packet_b),
+    result = await grading_graph.ainvoke(
+        {
+            "request": run.request_snapshot,
+            "rubric": run.rubric_snapshot,
+            "revision_a": {"own_initial": run.initial[0].judgment, "packet": packet_a},
+            "revision_b": {"own_initial": run.initial[1].judgment, "packet": packet_b},
+        },
+        context=evaluator,
     )
-    return (await store.commit_revision(run_id, (a, b))).summary()
+    return (await store.commit_revision(run_id, result["outcomes"])).summary()

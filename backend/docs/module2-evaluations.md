@@ -12,7 +12,7 @@ input snapshots. Each calls the Python evaluator for its own role. The collectio
 node waits for both outcomes and returns them in A, B order to the worker for
 one database write. Supabase owns queue recovery. The graph has no persistent
 checkpointer and does not retry model calls outside the evaluator's retry policy.
-Controlled revisions still use the separate Module 3 handoff below.
+The same graph also runs controlled revisions through the Module 3 handoff below.
 
 ## Run a sample
 
@@ -75,8 +75,13 @@ its own judgment and its packet. The revision pair is committed separately and
 each outcome records a retained or revised decision and its reason.
 
 Module 3 owns the threshold, acceptance, teacher routing and batch model-call
-budget. The queue covers the initial evaluator pair. Controlled revisions still
-enter through the Module 3 server-side handoff.
+budget. The queue covers the initial evaluator pair. The server-side caller
+awaits the revision directly. After validation and a single database claim,
+LangGraph gives each parallel node the pinned snapshots, its own initial
+judgment and its own masked packet. The join returns both outcomes for one
+write. Identical deliveries return the stored state without new calls. A
+different second request is rejected. An interruption after the claim requires
+manual review because the graph does not resume an incomplete revision.
 
 Run the evaluator tests from `backend/` with
 `python -m unittest discover -s tests -p test_evaluators.py`. The tests use
