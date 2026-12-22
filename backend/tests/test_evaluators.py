@@ -231,7 +231,7 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.exception.status_code, 422)
         self.assertEqual(self.model_calls, [])
 
-    async def test_revision_is_score_masked_and_cannot_repeat(self):
+    async def prepare_dispute(self):
         await enqueue_evaluation(self.store, self.request, self.rubric)
         await process_next_evaluation(self.worker_store, self.evaluator)
         initial = (await self.store.get(self.request.run_id)).summary()
@@ -247,6 +247,31 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
         }
         a = DisputePacket(**common, recipient="A", criteria=[{**dispute, "peer_evidence_span_ids": []}])
         b = DisputePacket(**common, recipient="B", criteria=[{**dispute, "peer_evidence_span_ids": ["L1-S1"]}])
+        return initial, a, b
+
+    async def test_revision_branches_are_parallel_and_only_receive_their_own_inputs(self):
+        initial, a, b = await self.prepare_dispute()
+        started = {"A": asyncio.Event(), "B": asyncio.Event()}
+        mark = self.evaluator.mark
+
+        async def check_branch(role, request, rubric, *, own_initial, packet):
+            index = 0 if role == "A" else 1
+            self.assertEqual(own_initial, initial.initial[index].judgment)
+            self.assertEqual(packet, (a, b)[index])
+            self.assertEqual(request, self.request)
+            self.assertEqual(rubric, self.rubric)
+            started[role].set()
+            await started["B" if role == "A" else "A"].wait()
+            return await mark(role, request, rubric, own_initial=own_initial, packet=packet)
+
+        with patch.object(self.evaluator, "mark", side_effect=check_branch):
+            async with asyncio.timeout(5):
+                revised = await revise_evaluation(self.store, self.evaluator, initial.run_id, a, b)
+        self.assertEqual([item.role for item in revised.revision], ["A", "B"])
+        self.assertEqual(revised.revision[1].judgment, initial.initial[1].judgment)
+
+    async def test_revision_is_score_masked_and_cannot_repeat(self):
+        initial, a, b = await self.prepare_dispute()
         disclosed = a.model_copy(deep=True)
         disclosed.criteria[0].peer_justification = "The peer gave one mark."
         with self.assertRaises(HTTPException) as error:
@@ -259,4 +284,9 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item.revision_decision for item in revised.revision], ["REVISED", "RETAINED"])
         self.assertLess(revised.revision[0].judgment.total, initial.initial[0].judgment.total)
         self.assertEqual(await revise_evaluation(self.store, self.evaluator, initial.run_id, a, b), revised)
+        changed = a.model_copy(deep=True)
+        changed.criteria[0].verification_question = "Is the definition complete?"
+        with self.assertRaises(HTTPException) as error:
+            await revise_evaluation(self.store, self.evaluator, initial.run_id, changed, b)
+        self.assertEqual(error.exception.status_code, 409)
         self.assertEqual(len(self.model_calls), 4)
