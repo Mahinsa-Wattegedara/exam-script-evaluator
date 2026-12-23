@@ -1,5 +1,7 @@
 import asyncio
 import json
+import os
+from copy import deepcopy
 from decimal import Decimal
 import unittest
 from unittest.mock import patch
@@ -269,6 +271,45 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
                 revised = await revise_evaluation(self.store, self.evaluator, initial.run_id, a, b)
         self.assertEqual([item.role for item in revised.revision], ["A", "B"])
         self.assertEqual(revised.revision[1].judgment, initial.initial[1].judgment)
+
+    async def test_simulator_is_dev_only_teacher_scoped_and_does_not_consume_revision(self):
+        initial, a, b = await self.prepare_dispute()
+        # Simulate a fully matching pair, which a real moderator cannot dispute.
+        matching = deepcopy(self.row["initial"][0]["judgment"])
+        for item in matching["criteria"]:
+            item["justification"] = "initial B"
+        self.row["initial"][1]["judgment"] = matching
+        with self.assertRaises(HTTPException) as error:
+            await revise_evaluation(self.store, self.evaluator, initial.run_id, a, b)
+        self.assertEqual(error.exception.status_code, 422)
+        original = deepcopy(self.row)
+        url = f"/api/v1/module2/evaluations/{initial.run_id}/simulate"
+        payload = {"for_a": a.model_dump()["criteria"], "for_b": b.model_dump()["criteria"]}
+        teacher = SessionUserSchema(username="teacher-one", displayName="Teacher", role="TEACHER")
+        with (
+            patch.dict(os.environ, APP_ENV="production"),
+            patch("app.services.rubric.approved_rubrics._resolve_env_var", return_value="https://database.example"),
+            patch("app.routes.evaluations.create_evaluation_provider", return_value=self.provider),
+            patch.dict(app.dependency_overrides, {
+                require_teacher: lambda: teacher,
+                repository: lambda: ApprovedRubricRepository(self.db),
+            }),
+        ):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                self.assertEqual((await client.post(url, json=payload)).status_code, 404)
+                os.environ["APP_ENV"] = "development"
+                teacher = teacher.model_copy(update={"username": "other-teacher"})
+                self.assertEqual((await client.post(url, json=payload)).status_code, 404)
+                teacher = teacher.model_copy(update={"username": "teacher-one"})
+                leaked = deepcopy(payload)
+                leaked["for_a"][0]["peer_justification"] = "The peer gave two marks."
+                self.assertEqual((await client.post(url, json=leaked)).status_code, 422)
+                self.assertEqual(len(self.model_calls), 2)
+                response = await client.post(url, json=payload)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual([o["revision_decision"] for o in response.json()["revision"]], ["REVISED", "RETAINED"])
+                self.assertEqual(self.row, original)
+                self.assertEqual(len(self.model_calls), 4)
 
     async def test_revision_is_score_masked_and_cannot_repeat(self):
         initial, a, b = await self.prepare_dispute()

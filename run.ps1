@@ -35,6 +35,7 @@ if (-not (Test-Path $NodeModules)) {
 # 4. Start FastAPI Backend in a separate window
 Write-Host "[*] Launching Backend on http://127.0.0.1:8000 ..." -ForegroundColor Cyan
 $BackendCmd = "cd /d `"$BackendDir`" && `"$PythonCmd`" -m uvicorn app.main:app --reload --port 8000"
+if (-not $env:APP_ENV) { $BackendCmd = "set `"APP_ENV=development`" && $BackendCmd" }
 Start-Process "cmd.exe" -ArgumentList "/k title ExamEvaluator - Backend (Port 8000) && $BackendCmd"
 
 # 5. Start the grading worker alongside the API

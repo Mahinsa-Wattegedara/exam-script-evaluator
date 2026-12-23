@@ -1,13 +1,19 @@
 """Teacher API for starting and reading Module 2 evaluation runs."""
 
 import re
+import os
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, HTTPException
+from pydantic import Field
 
 from app.routes.approved_rubrics import Repository, Teacher
-from app.schemas.evaluation import EvaluationRun, StartEvaluation
-from app.services.evaluation_runs import EvaluationRunStore, enqueue_evaluation
+from app.schemas.evaluation import DisputePacket, DisputedCriterion, EvaluationRun, EvaluationSchema, StartEvaluation
+from app.services.evaluation_providers import create_evaluation_provider
+from app.services.evaluation_runs import EvaluationRunStore, enqueue_evaluation, run_revision_graph
+from app.services.evaluation_validation import validate_packet_contents
+from app.services.evaluators import Evaluator
 
 router = APIRouter(prefix="/api/v1/module2/evaluations", tags=["Independent evaluation"])
 
@@ -36,3 +42,39 @@ async def get(run_id: UUID, teacher: Teacher, rubrics: Repository) -> Evaluation
         raise HTTPException(404, "Evaluation run not found.")
     await rubrics.require_owned_assessment(run.request_snapshot.answer.assessment_id, teacher.username)
     return run.summary()
+
+
+class Simulation(EvaluationSchema):
+    for_a: list[DisputedCriterion] = Field(min_length=1)
+    for_b: list[DisputedCriterion] = Field(min_length=1)
+
+
+@router.post("/{run_id}/simulate", response_model=EvaluationRun, include_in_schema=False)
+async def simulate(run_id: UUID, payload: Simulation, teacher: Teacher, rubrics: Repository) -> EvaluationRun:
+    """Preview a hypothetical dispute without claiming the moderator's revision."""
+    if os.getenv("APP_ENV") != "development":
+        raise HTTPException(404, "Start the local API with APP_ENV=development to simulate disputes.")
+    run = await EvaluationRunStore(rubrics.client, teacher.username).get(run_id)
+    if run is None:
+        raise HTTPException(404, "Evaluation run not found.")
+    summary = run.summary()
+    await rubrics.require_owned_assessment(summary.assessment_id, teacher.username)
+    if (summary.status != "COMPLETED" or summary.revision_started or not summary.initial
+            or [item.role for item in summary.initial] != ["A", "B"]):
+        raise HTTPException(409, "Choose a completed initial run without a revision.")
+    refs = summary.model_dump(include={
+        "run_id", "assessment_id", "question_id", "transcript_version", "rubric_id", "rubric_version",
+    })
+    a = DisputePacket(**refs, recipient="A", criteria=payload.for_a)
+    b = DisputePacket(**refs, recipient="B", criteria=payload.for_b)
+    try:
+        validate_packet_contents(summary, a, b)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    async with httpx.AsyncClient(timeout=45) as client:
+        try:
+            evaluator = Evaluator(create_evaluation_provider(client))
+        except ValueError as exc:
+            raise HTTPException(503, "Check the local Gemini configuration.") from exc
+        summary.revision = await run_revision_graph(run, evaluator, a, b)
+    return summary

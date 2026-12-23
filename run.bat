@@ -7,6 +7,8 @@ echo    Exam Script Evaluator -- Starting All Services...
 echo ==========================================================
 
 :: 1. Launch Backend (Port 8000)
+setlocal
+if not defined APP_ENV set "APP_ENV=development"
 echo [*] Launching FastAPI Backend on http://127.0.0.1:8000 ...
 if exist "backend\.venv\Scripts\python.exe" (
     start "ExamEvaluator - Backend (Port 8000)" cmd /k "cd /d "%~dp0backend" && .venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000"
