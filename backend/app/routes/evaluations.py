@@ -8,14 +8,31 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from pydantic import Field
 
-from app.routes.approved_rubrics import Repository, Teacher
+from app.routes.approved_rubrics import Repository, ResourceId, Teacher
+from app.schemas.approved_rubric import ApprovedRubricResponse
 from app.schemas.evaluation import DisputePacket, DisputedCriterion, EvaluationRun, EvaluationSchema, StartEvaluation
 from app.services.evaluation_providers import create_evaluation_provider
 from app.services.evaluation_runs import EvaluationRunStore, enqueue_evaluation, run_revision_graph
-from app.services.evaluation_validation import validate_packet_contents
+from app.services.evaluation_validation import rubric_for_answer, rubric_question_id, validate_packet_contents
 from app.services.evaluators import Evaluator
 
 router = APIRouter(prefix="/api/v1/module2/evaluations", tags=["Independent evaluation"])
+
+
+@router.get("/rubric/{assessment_id}/{question_id}", response_model=ApprovedRubricResponse)
+async def evaluation_rubric(
+    assessment_id: ResourceId, question_id: ResourceId, teacher: Teacher, rubrics: Repository,
+    version: int | None = None,
+) -> ApprovedRubricResponse:
+    versions = await rubrics.read(
+        assessment_id, rubric_question_id(question_id), teacher.username, version=version, latest=version is None,
+    )
+    if len(versions) != 1:
+        raise HTTPException(409, "The requested rubric version is ambiguous.")
+    try:
+        return rubric_for_answer(question_id, versions[0])
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.post("", response_model=EvaluationRun, status_code=202)
@@ -28,7 +45,9 @@ async def start(payload: StartEvaluation, teacher: Teacher, rubrics: Repository)
     )):
         raise HTTPException(422, "The answer must specify valid assessment and question IDs.")
 
-    versions = await rubrics.read(answer.assessment_id, answer.question_id, teacher.username, version=payload.rubric_version)
+    versions = await rubrics.read(
+        answer.assessment_id, rubric_question_id(answer.question_id), teacher.username, version=payload.rubric_version,
+    )
     if len(versions) != 1:
         raise HTTPException(409, "The requested rubric version is ambiguous.")
     store = EvaluationRunStore(rubrics.client, teacher.username)

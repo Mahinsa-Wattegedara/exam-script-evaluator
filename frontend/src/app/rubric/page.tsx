@@ -97,8 +97,9 @@ function RubricContent() {
   const reviewProgress = currentReview?.kind === "ready" ? currentReview.progress : null;
   const checkingReview = Boolean(reviewId && (!currentReview || currentReview.kind === "checking"));
   const generatingRubric = generationStage !== null;
-  const importBlocked = state.scripts.length > 0 || state.answers.length > 0 || rubrics.some((r) => r.approved);
-  const schemeResetBlock = state.scripts.length || state.answers.length ? "This assessment has uploaded student work." : undefined;
+  const linkedWork = Boolean(state.scripts.length || state.answers.length || state.regions.length);
+  const unmatchedAnswers = state.answers.filter(answer => answer.previousSchemeQuestion);
+  const importBlocked = (linkedWork && !assessment.pendingSchemeVersions) || rubrics.some(r => r.approved);
   const sourceBusy = readingScheme || generatingRubric;
   const draftBusy = sourceBusy || readingReference || isExtractingOcr;
   const itemRemovalBlock = itemToRemove?.kind === "question"
@@ -520,12 +521,12 @@ function RubricContent() {
   async function deleteMarkingScheme() {
     if (!deleteTarget || sourceBusy || removingItem) return;
     const resetScheme = deleteTarget === "scheme";
-    if (resetScheme && (draftBusy || schemeResetBlock)) return;
+    if (resetScheme && draftBusy) return;
     setRemovingItem(true);
     setItemRemovalError("");
     try {
       if (resetScheme) {
-        const databaseArchived = hasSavedApproval();
+        const databaseArchived = !linkedWork && hasSavedApproval();
         if (databaseArchived) await archiveMarkingScheme(assessment.id);
         const result = actions.resetMarkingScheme(databaseArchived);
         if (!result.ok) throw new Error(result.error);
@@ -714,17 +715,20 @@ function RubricContent() {
         <Button variant="primary" onClick={() => { if (!pendingImport) return; try { saveImportedQuestions(pendingImport.items, true, pendingImport.reviewId); } catch (error) { setImportError(error instanceof Error ? error.message : "Import failed."); setPendingImport(null); } }}>Replace drafts & import</Button>
       </>}>
         <p>This will replace the current {assessment.questions.length} questions, their draft marking points and model answer references with {pendingImport?.items.length || 0} imported questions. Existing draft edits will be removed.</p>
+        {linkedWork && <p className="mt-2">Uploaded scripts and transcripts will stay saved. Answers to changed or removed questions will be held out of grading.</p>}
         <p className="mt-3 font-medium">Review the new questions:</p>
         <ul className="mt-2 max-h-60 space-y-2 overflow-y-auto">{pendingImport?.items.map((item) => <li key={item.question.id} className="rounded-lg bg-bg p-3"><span className="font-semibold">{item.question.number} · {item.question.maxMarks} marks</span><p className="mt-1">{item.question.prompt}</p><p className="mt-1 text-xs text-muted">{item.criteria.length} marking points</p></li>)}</ul>
       </Modal>
       <Modal open={deleteTarget !== null} title={deleteTarget === "scheme" ? "Reset marking scheme?" : "Delete uploaded source?"} onClose={() => { if (!removingItem) setDeleteTarget(null); }} footer={<>
-        <Button onClick={() => setDeleteTarget(null)}>{deleteTarget === "scheme" && schemeResetBlock ? "Close" : "Cancel"}</Button>
-        {!(deleteTarget === "scheme" && schemeResetBlock) && <Button variant="danger" onClick={() => void deleteMarkingScheme()}>
+        <Button onClick={() => setDeleteTarget(null)}>Cancel</Button>
+        <Button variant="danger" onClick={() => void deleteMarkingScheme()}>
           {removingItem ? "Working…" : deleteTarget === "scheme" ? "Reset marking scheme" : "Delete source"}
-        </Button>}
+        </Button>
       </>}>
         <p>{deleteTarget === "scheme"
-          ? schemeResetBlock || "This clears the source, questions, and drafts from the current scheme. Saved approvals are archived so you can upload a fresh scheme."
+          ? linkedWork
+            ? "Clear the source and rubric drafts in this browser? Uploaded scripts, answers, results and database approvals stay intact. You can import a different set of questions."
+            : "This clears the source, questions, and drafts from the current scheme. Saved approvals are archived so you can upload a fresh scheme."
           : "This removes the selected files from the marking scheme editor."}</p>
         {itemRemovalError && <p role="alert" className="mt-3 text-rose-700">{itemRemovalError}</p>}
         {deleteTarget === "source" && !importBlocked && Boolean(schemeText.trim()) && <label className="mt-4 flex items-center gap-2">
@@ -756,6 +760,22 @@ function RubricContent() {
         </div>
       </div>
 
+      {unmatchedAnswers.length > 0 && <details className="rounded-xl border border-border bg-white p-4 text-sm text-secondary">
+        <summary className="cursor-pointer font-medium">Previous scheme · {unmatchedAnswers.length} answers excluded from grading</summary>
+        <p>Only confirm an answer if the old and new questions ask for the same thing. Removed questions stay excluded.</p>
+        {unmatchedAnswers.map(answer => {
+          const question = assessment.questions.find(q => q.id === answer.questionId);
+          const script = state.scripts.find(s => s.id === answer.scriptId);
+          return <details key={answer.id} className="mt-2">
+            <summary className="cursor-pointer">{script?.pseudonymousCode} · {answer.previousSchemeQuestion?.number} · {question ? "Review match" : "Removed"}</summary>
+            <p>Previous question — {answer.previousSchemeQuestion?.prompt || "Wording unavailable"}</p>
+            {question && <>
+              <p>New question — {question.prompt}</p>
+              <Button size="sm" onClick={() => actions.confirmSchemeAnswer(answer.id)}>Confirm same question</Button>
+            </>}
+          </details>;
+        })}
+      </details>}
       <ol className="grid overflow-hidden rounded-xl border border-border bg-white sm:grid-cols-3" aria-label="Marking scheme workflow">
         {[
           { title: "Import & draft", detail: "The agent reads the source and checks the draft." },

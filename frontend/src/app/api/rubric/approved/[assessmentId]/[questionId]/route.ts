@@ -11,14 +11,18 @@ async function forward(request: Request, context: Context) {
   // The session token stays in the HttpOnly cookie, never in browser JavaScript.
   const token = (await cookies()).get("ese_session_jwt")?.value;
   if (!token) return NextResponse.json({ detail: "Sign in as a teacher to save or load approved rubrics." }, { status: 401 });
-  const version = new URL(request.url).searchParams.get("version");
+  const params = new URL(request.url).searchParams;
+  const version = params.get("version");
   if (version && !/^[1-9][0-9]*$/.test(version)) {
     return NextResponse.json({ detail: "Invalid rubric version." }, { status: 400 });
   }
   const backend = (process.env.BACKEND_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
   const suffix = request.method === "POST" ? "approve" : version || "latest";
+  const path = request.method === "GET" && params.get("scope") === "evaluation"
+    ? `evaluations/rubric/${assessmentId}/${questionId}${version ? `?version=${version}` : ""}`
+    : `assessments/${assessmentId}/questions/${questionId}/rubrics/${suffix}`;
   try {
-    const response = await fetch(`${backend}/api/v1/module2/assessments/${assessmentId}/questions/${questionId}/rubrics/${suffix}`, {
+    const response = await fetch(`${backend}/api/v1/module2/${path}`, {
       method: request.method,
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       ...(request.method === "POST" ? { body: await request.text() } : {}),

@@ -57,9 +57,13 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
         if path.endswith("/assessments"):
             return httpx.Response(200, json=[{"assessment_id": self.rubric.assessmentId}])
         if path.endswith("/questions"):
+            self.assertEqual(request.url.params["external_question_id"], "eq.q1")
             return httpx.Response(200, json=[{"question_id": "internal-q1"}])
         if path.endswith("/rubrics"):
-            self.assertEqual(request.url.params["version"], "eq.1")
+            if "version" in request.url.params:
+                self.assertEqual(request.url.params["version"], "eq.1")
+            else:
+                self.assertEqual(request.url.params["limit"], "1")
             return httpx.Response(200, json=[{
                 "rubric_id": self.rubric.rubricId, "version": 1, "approved_at": "2026-10-01T00:00:00Z",
                 "approved_by_username": "teacher-one", "approved_snapshot": self.rubric.question.model_dump(),
@@ -131,10 +135,11 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(self.row["initial"])
             self.assertIn("covers each criterion" if role_a else "claims and omissions", system)
             items = []
-            for criterion in self.rubric.question.criteria:
-                mark = criterion.maxMarks if role_a else 0
+            prompt_rubric = json.loads(user.split("<approved_rubric>")[1].split("</approved_rubric>")[0])
+            for criterion in prompt_rubric["criteria"]:
+                mark = criterion["maxMarks"] if role_a else 0
                 items.append({
-                    "criterion_id": criterion.id, "mark": mark, "coverage": "COVERED" if role_a else "MISSING",
+                    "criterion_id": criterion["id"], "mark": mark, "coverage": "COVERED" if role_a else "MISSING",
                     "evidence_span_ids": ["L1-S1"] if mark else [],
                     "justification": "initial A" if role_a else "initial B", "uncertainty_flags": [],
                 })
@@ -182,6 +187,51 @@ class EvaluatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(a["attempts"][0]["output_tokens"], 25)
         self.assertEqual(a["attempts"][0]["model_id"], "gemini-3.5-flash-lite")
         self.assertEqual(b["attempts"][0]["model_id"], "gemini-3.8-flash")
+
+    async def test_part_uses_parent_approval_but_grades_only_its_own_criteria(self):
+        question = self.rubric.question
+        question.subquestions.append(question.subquestions[0].model_copy(update={
+            "id": "q1b", "label": "Q1(b)", "prompt": "Sibling prompt", "originalAnswer": "Sibling answer",
+            "maxMarks": 3,
+        }))
+        question.criteria.append(question.criteria[0].model_copy(update={
+            "subquestionId": "q1b", "id": "C2", "maxMarks": 3, "allowedPartialCredits": [0, 3],
+        }))
+        question.maxMarks = 5
+        question.modelAnswerText = "Combined reference including sibling material"
+        self.request.answer.question_id = "q1a"
+        self.request.mark_increment = "1"
+        url = "/api/v1/module2/evaluations"
+        lookup = f"{url}/rubric/{self.request.answer.assessment_id}"
+        with (
+            patch("app.services.rubric.approved_rubrics._resolve_env_var", return_value="https://database.example"),
+            patch.dict(app.dependency_overrides, {
+                require_teacher: lambda: SessionUserSchema(username="teacher-one", displayName="Teacher", role="TEACHER"),
+                repository: lambda: ApprovedRubricRepository(self.db),
+            }),
+        ):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+                preview = await client.get(f"{lookup}/q1a")
+                self.assertEqual(preview.json()["question"]["maxMarks"], 2)
+                self.assertEqual((await client.get(f"{lookup}/q1b?version=1")).json()["question"]["maxMarks"], 3)
+                self.assertEqual((await client.get(f"{lookup}/q1")).json()["question"]["maxMarks"], 5)
+                self.assertEqual((await client.get(f"{lookup}/q1z")).status_code, 422)
+                payload = self.request.model_dump(mode="json")
+                payload["answer"]["question_id"] = "q1z"
+                self.assertEqual((await client.post(url, json=payload)).status_code, 422)
+                self.assertIsNone(self.row)
+                response = await client.post(url, json=self.request.model_dump(mode="json"))
+                self.assertEqual(response.status_code, 202, response.text)
+                self.assertEqual(self.row["rubric_snapshot"]["question"]["maxMarks"], 5)
+                await process_next_evaluation(self.worker_store, self.evaluator)
+                result = (await client.get(f"{url}/{self.request.run_id}")).json()
+        self.assertEqual(result["question_id"], "q1a")
+        self.assertEqual(result["status"], "COMPLETED")
+        self.assertEqual(Decimal(result["initial"][0]["judgment"]["total"]), 2)
+        self.assertEqual(len(self.model_calls), 2)
+        for prompt in self.model_calls:
+            self.assertNotIn("sibling", prompt.lower())
+            self.assertNotIn("q1b", prompt)
 
     async def test_worker_starts_both_roles_and_waits_for_the_slower_role(self):
         await enqueue_evaluation(self.store, self.request, self.rubric)
