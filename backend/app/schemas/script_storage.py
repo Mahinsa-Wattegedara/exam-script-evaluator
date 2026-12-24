@@ -10,6 +10,7 @@ class MaskedImageUploadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     assessmentId: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
+    scriptId: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
     pageNumber: int = Field(ge=1, le=10)
     maskStatus: Literal["MASKED", "NO_HEADER"]
     mimeType: Literal["image/jpeg", "image/png"]
@@ -22,6 +23,7 @@ class StoredImageResponse(BaseModel):
 
     imageId: str
     scriptCode: str
+    scriptId: Optional[str] = None
     objectPath: str
     sizeBytes: int
     uploadedAt: Optional[str] = None

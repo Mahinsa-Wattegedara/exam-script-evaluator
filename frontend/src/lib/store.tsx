@@ -468,6 +468,7 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             scriptCode: sc.pseudonymousCode,
+            scriptId: sc.id,
             imageId: im.id,
             assessmentId: st.assessment.id,
             pageNumber: im.pageNumber,
@@ -524,6 +525,7 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             scriptCode: sc.pseudonymousCode,
+            scriptId: sc.id,
             imageId: im.id,
             assessmentId: st.assessment.id,
             pageNumber: im.pageNumber,

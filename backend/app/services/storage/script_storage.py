@@ -96,11 +96,11 @@ class ScriptStorageRepository:
         )).json()
         return rows[0] if rows else None
 
-    async def _verify_assessment_ownership(self, assessment_id: str, username: str) -> None:
+    async def _verify_assessment_ownership(self, assessment_id: str, username: str) -> str | None:
         """
         If assessment_id already exists in public.assessments, verifies that its
-        teacher_id matches the active authenticated teacher. Allows uploads when
-        no assessments row exists yet (e.g., pre-approval demo assessment IDs).
+        teacher_id matches the active authenticated teacher and returns teacher_user_id.
+        Returns None when no assessments row exists yet (e.g., pre-approval demo IDs).
         Fails closed (503) on unexpected PostgREST or network errors.
         """
         try:
@@ -132,14 +132,14 @@ class ScriptStorageRepository:
             raise HTTPException(503, "Could not verify assessment ownership.") from exc
 
         if not isinstance(asm_rows, list) or not asm_rows:
-            return
+            return None
 
         matching_asm = [
             row for row in asm_rows
             if isinstance(row, dict) and (row.get("assessment_id") is None or row.get("assessment_id") == assessment_id)
         ]
         if not matching_asm:
-            return
+            return None
 
         owner_teacher_id = matching_asm[0].get("teacher_id")
 
@@ -178,6 +178,86 @@ class ScriptStorageRepository:
         teacher_user_id = matching_users[0].get("user_id")
         if not owner_teacher_id or teacher_user_id != owner_teacher_id:
             raise HTTPException(403, "You do not own this assessment.")
+        return str(teacher_user_id)
+
+    async def _ensure_script_row(
+        self,
+        script_id: str,
+        assessment_id: str,
+        script_code: str,
+        teacher_user_id: str,
+    ) -> str:
+        """
+        Ensures a consistent row exists in public.scripts when the parent
+        public.assessments row already exists, without overwriting any existing
+        columns (such as student_id).
+        """
+        def _validate_existing(row: dict) -> None:
+            if row.get("uploaded_by") != teacher_user_id:
+                raise HTTPException(403, "Only the uploading teacher can add images to this script.")
+            if row.get("assessment_id") != assessment_id or row.get("pseudonym_code") != script_code:
+                raise HTTPException(409, "Script ID already belongs to a different assessment or script code.")
+
+        by_id_rows = (await self._call(
+            "GET",
+            self.rest + "/scripts",
+            what="script lookup",
+            params={
+                "script_id": f"eq.{script_id}",
+                "select": "script_id,assessment_id,uploaded_by,pseudonym_code",
+            },
+        )).json()
+        if isinstance(by_id_rows, list) and by_id_rows:
+            _validate_existing(by_id_rows[0])
+            return script_id
+
+        by_code_rows = (await self._call(
+            "GET",
+            self.rest + "/scripts",
+            what="script code lookup",
+            params={
+                "assessment_id": f"eq.{assessment_id}",
+                "pseudonym_code": f"eq.{script_code}",
+                "select": "script_id,uploaded_by",
+            },
+        )).json()
+        for existing in (by_code_rows if isinstance(by_code_rows, list) else []):
+            if existing.get("uploaded_by") != teacher_user_id:
+                raise HTTPException(403, "Only the uploading teacher can add images to this script.")
+            if existing.get("script_id") != script_id:
+                raise HTTPException(409, "This pseudonym code is already linked to a different script ID in this assessment.")
+
+        inserted = (await self._call(
+            "POST",
+            self.rest + "/scripts",
+            what="script registration",
+            params={"on_conflict": "script_id"},
+            headers={"Prefer": "resolution=ignore-duplicates,return=representation"},
+            json={
+                "script_id": script_id,
+                "assessment_id": assessment_id,
+                "uploaded_by": teacher_user_id,
+                "pseudonym_code": script_code,
+                "upload_status": "PROCESSING",
+            },
+        )).json()
+        if isinstance(inserted, list) and inserted:
+            return script_id
+
+        # Concurrent insert race: re-fetch and verify ownership/consistency.
+        retry_rows = (await self._call(
+            "GET",
+            self.rest + "/scripts",
+            what="script lookup retry",
+            params={
+                "script_id": f"eq.{script_id}",
+                "select": "script_id,assessment_id,uploaded_by,pseudonym_code",
+            },
+        )).json()
+        if isinstance(retry_rows, list) and retry_rows:
+            _validate_existing(retry_rows[0])
+            return script_id
+        raise HTTPException(503, "Could not register script record in Supabase.")
 
     # --------------------------------------------------------------- teacher ops
     async def upload_masked(self, script_code: str, image_id: str, username: str, payload: MaskedImageUploadRequest) -> StoredImageResponse:
@@ -208,7 +288,12 @@ class ScriptStorageRepository:
         ):
             raise HTTPException(403, "Only the uploading teacher can add images to this script.")
 
-        await self._verify_assessment_ownership(payload.assessmentId, username)
+        owner_teacher_id = await self._verify_assessment_ownership(payload.assessmentId, username)
+        persisted_script_id: str | None = None
+        if payload.scriptId and owner_teacher_id:
+            persisted_script_id = await self._ensure_script_row(
+                payload.scriptId, payload.assessmentId, script_code, owner_teacher_id,
+            )
 
         await self._call(
             "POST", f"{self.storage}/object/{BUCKET}/{quote(path)}", what="upload",
@@ -236,7 +321,7 @@ class ScriptStorageRepository:
         )).json()
         row = rows[0] if isinstance(rows, list) and rows else {}
         return StoredImageResponse(
-            imageId=image_id, scriptCode=script_code, objectPath=path,
+            imageId=image_id, scriptCode=script_code, scriptId=persisted_script_id, objectPath=path,
             sizeBytes=len(raw), uploadedAt=row.get("uploaded_at"),
         )
 

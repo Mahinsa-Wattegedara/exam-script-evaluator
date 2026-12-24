@@ -37,6 +37,7 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
         self.active_auth.start()
         self.objects: dict[str, bytes] = {}
         self.index_rows: dict[str, dict] = {}
+        self.scripts: dict[str, dict] = {}
         self.purges: list[dict] = []
         self.assessments: dict[str, dict] = {}
         self.users: dict[str, dict] = {
@@ -144,6 +145,27 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
                 row = self.assessments.get(eq_asm[3:])
                 return httpx.Response(200, json=[dict(row)] if row else [])
             return httpx.Response(200, json=list(self.assessments.values()))
+        if path == "/rest/v1/scripts":
+            if request.method == "GET":
+                eq_id = request.url.params.get("script_id")
+                if eq_id and eq_id.startswith("eq."):
+                    row = self.scripts.get(eq_id[3:])
+                    return httpx.Response(200, json=[dict(row)] if row else [])
+                eq_asm = request.url.params.get("assessment_id")
+                eq_code = request.url.params.get("pseudonym_code")
+                rows = list(self.scripts.values())
+                if eq_asm and eq_asm.startswith("eq."):
+                    rows = [r for r in rows if r.get("assessment_id") == eq_asm[3:]]
+                if eq_code and eq_code.startswith("eq."):
+                    rows = [r for r in rows if r.get("pseudonym_code") == eq_code[3:]]
+                return httpx.Response(200, json=[dict(r) for r in rows])
+            if request.method == "POST":
+                row = json.loads(request.content)
+                prefer = request.headers.get("Prefer", "")
+                if "ignore-duplicates" in prefer and row["script_id"] in self.scripts:
+                    return httpx.Response(200, json=[])
+                self.scripts[row["script_id"]] = dict(row)
+                return httpx.Response(201, json=[dict(row)])
         if path == "/rest/v1/app_users" and request.method == "GET":
             eq_user = request.url.params.get("username")
             if eq_user and eq_user.startswith("eq."):
@@ -418,3 +440,98 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(fail_res.status_code, 503)
             self.assertNotIn("img-fail", self.index_rows)
+
+    async def test_masked_upload_registers_public_scripts_row_when_assessment_exists(self):
+        self.assessments["asm-owned-by-silva"] = {
+            "assessment_id": "asm-owned-by-silva",
+            "teacher_id": "uid-silva",
+        }
+        payload = {
+            "assessmentId": "asm-owned-by-silva",
+            "scriptId": "scr-abc123",
+            "pageNumber": 1,
+            "maskStatus": "MASKED",
+            "mimeType": "image/jpeg",
+            "base64Data": self.jpeg_b64,
+        }
+
+        # First page upload inserts into public.scripts and returns scriptId
+        res1 = await self.client.put(
+            "/api/v1/module1/scripts/SCR-7F3A/images/img-p1/masked",
+            json=payload,
+            headers=self.token("TEACHER", "dr.silva"),
+        )
+        self.assertEqual(res1.status_code, 200)
+        self.assertEqual(res1.json()["scriptId"], "scr-abc123")
+        self.assertEqual(
+            self.scripts["scr-abc123"],
+            {
+                "script_id": "scr-abc123",
+                "assessment_id": "asm-owned-by-silva",
+                "uploaded_by": "uid-silva",
+                "pseudonym_code": "SCR-7F3A",
+                "upload_status": "PROCESSING",
+            },
+        )
+
+        # Second page upload reuses the row and preserves existing student_id
+        self.scripts["scr-abc123"]["student_id"] = "student-uuid-1"
+        res2 = await self.client.put(
+            "/api/v1/module1/scripts/SCR-7F3A/images/img-p2/masked",
+            json={**payload, "pageNumber": 2},
+            headers=self.token("TEACHER", "dr.silva"),
+        )
+        self.assertEqual(res2.status_code, 200)
+        self.assertEqual(res2.json()["scriptId"], "scr-abc123")
+        self.assertEqual(self.scripts["scr-abc123"]["student_id"], "student-uuid-1")
+
+        # Conflicting scriptId for the same (assessment_id, pseudonym_code) returns 409 without uploading object
+        res_dup_code = await self.client.put(
+            "/api/v1/module1/scripts/SCR-7F3A/images/img-p3/masked",
+            json={**payload, "scriptId": "scr-different", "pageNumber": 3},
+            headers=self.token("TEACHER", "dr.silva"),
+        )
+        self.assertEqual(res_dup_code.status_code, 409)
+        self.assertNotIn("img-p3", self.index_rows)
+
+        # Reusing scriptId under a different script_code returns 409
+        res_diff_code = await self.client.put(
+            "/api/v1/module1/scripts/SCR-OTHER/images/img-p4/masked",
+            json={**payload, "pageNumber": 1},
+            headers=self.token("TEACHER", "dr.silva"),
+        )
+        self.assertEqual(res_diff_code.status_code, 409)
+        self.assertNotIn("img-p4", self.index_rows)
+
+        # Another teacher cannot attach an image to dr.silva's assessment / script
+        res_other_teacher = await self.client.put(
+            "/api/v1/module1/scripts/SCR-7F3A/images/img-p5/masked",
+            json={**payload, "pageNumber": 3},
+            headers=self.token("TEACHER", "teacher.02"),
+        )
+        self.assertEqual(res_other_teacher.status_code, 403)
+        self.assertNotIn("img-p5", self.index_rows)
+
+        # Pre-approval upload (no public.assessments row yet) succeeds with scriptId=None and skips public.scripts
+        res_pre = await self.client.put(
+            "/api/v1/module1/scripts/SCR-PRE/images/img-pre/masked",
+            json={**payload, "assessmentId": "asm-unapproved-99", "scriptId": "scr-pre-1"},
+            headers=self.token("TEACHER", "dr.silva"),
+        )
+        self.assertEqual(res_pre.status_code, 200)
+        self.assertIsNone(res_pre.json()["scriptId"])
+        self.assertNotIn("scr-pre-1", self.scripts)
+        self.assertIn("img-pre", self.index_rows)
+
+        # Reusing existing scriptId under a different assessment returns 409
+        self.assessments["asm-other-silva"] = {
+            "assessment_id": "asm-other-silva",
+            "teacher_id": "uid-silva",
+        }
+        res_diff_asm = await self.client.put(
+            "/api/v1/module1/scripts/SCR-7F3A/images/img-p6/masked",
+            json={**payload, "assessmentId": "asm-other-silva"},
+            headers=self.token("TEACHER", "dr.silva"),
+        )
+        self.assertEqual(res_diff_asm.status_code, 409)
+        self.assertNotIn("img-p6", self.index_rows)

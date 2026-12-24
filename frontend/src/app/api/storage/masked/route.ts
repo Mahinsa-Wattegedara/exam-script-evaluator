@@ -20,6 +20,7 @@ export async function PUT(request: Request) {
     }
     const body = (await request.json()) as {
       scriptCode?: string;
+      scriptId?: string;
       imageId?: string;
       assessmentId?: string;
       pageNumber?: number;
@@ -29,8 +30,12 @@ export async function PUT(request: Request) {
     };
     const scriptCode = (body.scriptCode || "").trim();
     const imageId = (body.imageId || "").trim();
+    const scriptId = typeof body.scriptId === "string" ? body.scriptId.trim() : "";
     if (!SAFE_ID.test(scriptCode) || !SAFE_ID.test(imageId)) {
       return NextResponse.json({ ok: false, error: "Invalid scriptCode or imageId." }, { status: 400 });
+    }
+    if (scriptId && !SAFE_ID.test(scriptId)) {
+      return NextResponse.json({ ok: false, error: "Invalid scriptId." }, { status: 400 });
     }
 
     const res = await fetch(
@@ -40,6 +45,7 @@ export async function PUT(request: Request) {
         headers: { "Content-Type": "application/json", ...auth },
         body: JSON.stringify({
           assessmentId: body.assessmentId,
+          ...(scriptId ? { scriptId } : {}),
           pageNumber: body.pageNumber,
           maskStatus: body.maskStatus,
           mimeType: body.mimeType,
