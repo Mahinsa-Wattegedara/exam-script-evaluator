@@ -217,6 +217,7 @@ function normalizeContractRect(rect?: { x: number; y: number; width: number; hei
 }
 
 export function buildAnswerReady(state: State, a: AnswerRecord): AnswerReady | null {
+  if (a.previousSchemeQuestion || !state.assessment.questions.some(q => q.id === a.questionId)) return null;
   const v = latestApproved(a);
   const script = state.scripts.find((s) => s.id === a.scriptId);
   if (!v || !script) return null;

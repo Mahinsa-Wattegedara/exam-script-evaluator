@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { EvaluationResults } from "@/components/evaluations/EvaluationResults";
 import { Alert, Button, Card, CardHeader, PageHeader } from "@/components/shared/ui";
-import { loadApprovedRubric, type ApprovedRubric } from "@/lib/approved-rubrics";
+import { approvalQuestionId, loadEvaluationRubric, type ApprovedRubric } from "@/lib/approved-rubrics";
 import { loadEvaluation, startEvaluation, type EvaluationRun, type MarkIncrement } from "@/lib/evaluations";
 import { buildAnswerReady } from "@/lib/logic";
 import { useStore } from "@/lib/store";
@@ -35,7 +35,7 @@ function EvaluationWorkspace({ state, storageKey }: { state: State; storageKey: 
   const [answerId, setAnswerId] = useState("");
   const [increment, setIncrement] = useState<MarkIncrement>("0.5");
   const [rubricLookup, setRubricLookup] = useState<RubricLookup>();
-  const [resultRubric, setResultRubric] = useState<ApprovedRubric>();
+  const [resultRubric, setResultRubric] = useState<{ runId: string; rubric: ApprovedRubric }>();
   const [recent, setRecent] = useState<RecentRun[]>([]);
   const [savedId, setSavedId] = useState("");
   const [run, setRun] = useState<EvaluationRun>();
@@ -45,13 +45,22 @@ function EvaluationWorkspace({ state, storageKey }: { state: State; storageKey: 
   const assessmentId = selected?.answer.assessment_id;
   const questionId = selected?.answer.question_id;
   const lookupKey = JSON.stringify([assessmentId, questionId]);
-  const currentLookup = rubricLookup?.key === lookupKey ? rubricLookup : undefined;
+  // Approvals belong to the main question. OCR may leave a stale reset flag for a part.
+  const approvalId = questionId && approvalQuestionId(questionId);
+  const pendingReplacement = approvalId && state.assessment.pendingSchemeVersions?.[approvalId] !== undefined;
+  const currentLookup = pendingReplacement
+    ? { key: lookupKey, error: `Approve the replacement rubric for ${approvalId?.toUpperCase()} before grading.`, rubric: undefined }
+    : rubricLookup?.key === lookupKey ? rubricLookup : undefined;
   const rubric = currentLookup?.rubric;
   const pendingRunId = run && (run.status === "QUEUED" || run.status === "RUNNING") ? run.run_id : undefined;
   const runAssessmentId = run?.assessment_id;
   const runQuestionId = run?.question_id;
   const runRubricId = run?.rubric_id;
   const runRubricVersion = run?.rubric_version;
+  const runId = run?.run_id;
+  // Sibling answers share a rubric ID but have different marks and criteria.
+  const selectedRunRubric = rubric && rubric.rubricId === runRubricId && questionId === runQuestionId &&
+    assessmentId === runAssessmentId && rubric.version === runRubricVersion ? rubric : undefined;
 
   useEffect(() => setRecent(loadRecent(storageKey)), [storageKey]);
 
@@ -86,22 +95,22 @@ function EvaluationWorkspace({ state, storageKey }: { state: State; storageKey: 
   }, [pendingRunId]);
 
   useEffect(() => {
-    if (!assessmentId || !questionId) return;
+    if (!assessmentId || !questionId || pendingReplacement) return;
     let ignored = false;
-    loadApprovedRubric(assessmentId, questionId)
+    loadEvaluationRubric(assessmentId, questionId)
       .then(saved => { if (!ignored) setRubricLookup({ key: lookupKey, rubric: saved }); })
       .catch(error => { if (!ignored) setRubricLookup({ key: lookupKey, error: error.message }); });
     return () => { ignored = true; };
-  }, [assessmentId, questionId, lookupKey]);
+  }, [assessmentId, questionId, lookupKey, pendingReplacement]);
 
   useEffect(() => {
-    if (!runAssessmentId || !runQuestionId || !runRubricId || !runRubricVersion || rubric?.rubricId === runRubricId) return;
+    if (!runId || !runAssessmentId || !runQuestionId || !runRubricId || !runRubricVersion || selectedRunRubric) return;
     let ignored = false;
-    loadApprovedRubric(runAssessmentId, runQuestionId, runRubricVersion)
-      .then(saved => { if (!ignored && saved.rubricId === runRubricId) setResultRubric(saved); })
+    loadEvaluationRubric(runAssessmentId, runQuestionId, runRubricVersion)
+      .then(saved => { if (!ignored && saved.rubricId === runRubricId) setResultRubric({ runId, rubric: saved }); })
       .catch(() => { /* The stored criterion IDs are still available. */ });
     return () => { ignored = true; };
-  }, [runAssessmentId, runQuestionId, runRubricId, runRubricVersion, rubric?.rubricId]);
+  }, [runId, runAssessmentId, runQuestionId, runRubricId, runRubricVersion, selectedRunRubric]);
 
   function remember(item: RecentRun) {
     const next = [item, ...recent.filter(existing => existing.id !== item.id)].slice(0, 12);
@@ -174,10 +183,10 @@ function EvaluationWorkspace({ state, storageKey }: { state: State; storageKey: 
                   {busy === "running" ? "Submitting evaluation…" : "Run both evaluators"}
                 </Button>
               </div>
-              {rubric ? <p className="text-xs text-secondary">Approved rubric v{rubric.version} · {rubric.question.maxMarks} marks</p>
+              {rubric ? <p className="text-xs text-secondary">{rubric.question.number} · Approved rubric v{rubric.version} · {rubric.question.maxMarks} marks</p>
                 : currentLookup?.error ? <Alert title="Approved rubric unavailable">
                   {currentLookup.error}{" "}
-                  <Link href="/rubric" className="font-semibold underline">Open marking scheme</Link>
+                  <Link href={`/rubric?q=${encodeURIComponent(approvalId || "")}`} className="font-semibold underline">Open marking scheme</Link>
                 </Alert>
                 : <p role="status" className="text-xs text-muted">Loading the approved rubric…</p>}
             </form>
@@ -214,7 +223,8 @@ function EvaluationWorkspace({ state, storageKey }: { state: State; storageKey: 
       {busy && <p role="status" className="text-sm text-secondary">{busy === "running" ? "Submitting the answer for grading." : "Loading the saved evaluation…"}</p>}
       {message && <div role="alert"><Alert tone="red" title="Evaluation could not be confirmed">{message}</Alert></div>}
       {run && <EvaluationResults run={run} answer={resultAnswer}
-        rubric={rubric?.rubricId === run.rubric_id ? rubric : resultRubric} busy={!!busy} onRefresh={() => void openRun(run.run_id)} />}
+        rubric={selectedRunRubric ?? (resultRubric?.runId === run.run_id ? resultRubric.rubric : undefined)}
+        busy={!!busy} onRefresh={() => void openRun(run.run_id)} />}
     </div>
   );
 }

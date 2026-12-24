@@ -1,4 +1,5 @@
 import { Alert, Badge, Button, Card, CardHeader } from "@/components/shared/ui";
+import { DisputeSimulator } from "./DisputeSimulator";
 import type { ApprovedRubric } from "@/lib/approved-rubrics";
 import type { CriterionJudgment, EvaluationRun, EvaluatorOutcome } from "@/lib/evaluations";
 import type { AnswerReady } from "@/lib/types";
@@ -146,6 +147,10 @@ export function EvaluationResults({ run, answer, rubric, busy, onRefresh }: {
         {run.failure_reason ? QUEUE_FAILURES[run.failure_reason] : "The run could not finish."}
       </Alert>}
       {run.initial && <Round title="Initial judgments" outcomes={run.initial} rubric={exactRubric} evidence={evidence} />}
+      {process.env.NODE_ENV === "development" && run.status === "COMPLETED" && !run.revision_started &&
+        run.initial && <DisputeSimulator key={run.run_id} runId={run.run_id} initial={run.initial} evidence={evidence}>
+          {preview => <Round title="Simulated revision · Unsaved" outcomes={preview} rubric={exactRubric} evidence={evidence} />}
+        </DisputeSimulator>}
       {run.revision && <Round title="Revised judgments" outcomes={run.revision} rubric={exactRubric} evidence={evidence} />}
       {run.revision_started && !run.revision && <Alert tone="blue" title="Revision in progress">Refresh to check for the revised judgments.</Alert>}
     </div>

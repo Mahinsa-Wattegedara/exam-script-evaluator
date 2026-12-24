@@ -60,6 +60,20 @@ The grading service calls the `EvaluationProvider` strategy. The factory reads
 grading provider can be registered in the factory without changing either
 evaluator. OCR has its own `OCR_PROVIDER` selector and defaults to Gemini.
 
+## Development dispute simulator
+
+Use the local launchers or set `APP_ENV=development` before starting FastAPI
+and use `npm run dev` for Next.js. Leave APP_ENV unset or set it to production
+on deployed servers. Open a completed run without a revision in Evaluations
+and expand **Simulate dispute** below the initial judgments.
+
+Select criteria, check the peer citations and enter qualitative notes for
+each recipient plus a shared verification question per criterion. Submit to
+call Gemini directly through the revision graph. This uses real API tokens.
+Each preview starts from the saved initial pair, even for matching criteria.
+It never writes packets or marks, consumes a real revision or chains previews.
+The moderator path still requires an actual disagreement.
+
 ## Module 3 handoff
 
 Use the initial pair after it has been committed. When Module 3 decides a

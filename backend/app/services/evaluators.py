@@ -7,7 +7,7 @@ from app.schemas.evaluation import (
     DisputePacket, EvaluatorOutcome, EvaluatorRole, Judgment, RevisionDecision, StartEvaluation,
 )
 from app.services.evaluation_providers import EvaluationProvider
-from app.services.evaluation_validation import validate_judgment
+from app.services.evaluation_validation import rubric_for_answer, validate_judgment
 
 
 ROLE_PROMPTS = {
@@ -49,6 +49,7 @@ class Evaluator:
         if (own_initial is None) != (packet is None) or (packet and packet.recipient != role):
             raise ValueError("A revision requires the receiver's own initial judgment and packet.")
         answer = request.answer
+        rubric = rubric_for_answer(answer.question_id, rubric)
         transcript = {
             "text": answer.approved_text,
             "spans": [{"id": span.span_id, "text": span.text} for span in answer.evidence],

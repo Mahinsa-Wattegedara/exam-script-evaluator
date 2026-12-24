@@ -8,11 +8,37 @@ from app.schemas.approved_rubric import ApprovedRubricResponse
 from app.schemas.evaluation import DisputePacket, EvaluationRun, Judgment, MarkIncrement, StartEvaluation
 
 
+def rubric_question_id(answer_id: str) -> str:
+    """OCR splits Q1 into q1a, q1b, ... while rubric approvals belong to q1."""
+    part = re.fullmatch(r"(q[1-9][0-9]*)[a-z]", answer_id, re.IGNORECASE)
+    return part[1].lower() if part else answer_id
+
+
+def rubric_for_answer(answer_id: str, rubric: ApprovedRubricResponse) -> ApprovedRubricResponse:
+    """Keep the approved snapshot intact and grade only the requested part."""
+    if answer_id == rubric.questionId:
+        return rubric
+    if rubric_question_id(answer_id) != rubric.questionId:
+        raise ValueError("The rubric belongs to a different question.")
+    parts = [part for part in rubric.question.subquestions if part.id.lower() == answer_id.lower()]
+    if len(parts) != 1:
+        raise ValueError(f"Expected exactly one matching part for {answer_id} in the approved rubric.")
+    part = parts[0]
+    criteria = [item for item in rubric.question.criteria if item.subquestionId == part.id]
+    if not criteria or sum(Decimal(str(item.maxMarks)) for item in criteria) != Decimal(str(part.maxMarks)):
+        raise ValueError("The marking points do not match the subquestion maximum.")
+    question = rubric.question.model_copy(update={
+        "number": part.label, "prompt": part.prompt, "maxMarks": part.maxMarks,
+        "modelAnswerText": part.originalAnswer, "subquestions": [part], "criteria": criteria,
+    })
+    return rubric.model_copy(update={"question": question})
+
+
 def validate_inputs(request: StartEvaluation, rubric: ApprovedRubricResponse) -> None:
     answer = request.answer
     if answer.approval_status != "APPROVED" or answer.routing_status != "READY_FOR_AI":
         raise ValueError("An approved AnswerReady transcript routed to AI is required.")
-    if (answer.assessment_id, answer.question_id, request.rubric_version) != (
+    if (answer.assessment_id, rubric_question_id(answer.question_id), request.rubric_version) != (
         rubric.assessmentId, rubric.questionId, rubric.version,
     ):
         raise ValueError("The approved rubric does not match this answer and requested version.")
@@ -28,6 +54,7 @@ def validate_inputs(request: StartEvaluation, rubric: ApprovedRubricResponse) ->
         if not span.span_id.strip() or not words or words not in transcript:
             raise ValueError("Each evidence span must refer to text in the approved transcript.")
 
+    rubric = rubric_for_answer(answer.question_id, rubric)
     criteria = rubric.question.criteria
     if any(not item.id.strip() for item in criteria) or len({item.id for item in criteria}) != len(criteria):
         raise ValueError("The approved rubric needs unique criterion IDs.")
@@ -80,17 +107,27 @@ _SCORE_LANGUAGE = re.compile(
 
 def validate_packets(run: EvaluationRun, a: DisputePacket, b: DisputePacket) -> None:
     """Validate typed packets from the server-side moderator before either model call."""
+    validate_packet_contents(run, a, b)
+    initial_b = {item.criterion_id: item for item in run.initial[1].judgment.criteria}
+    contested = {
+        item.criterion_id for item in run.initial[0].judgment.criteria
+        if (item.mark, item.coverage) != (
+            initial_b[item.criterion_id].mark, initial_b[item.criterion_id].coverage
+        )
+    }
+    if any(item.criterion_id not in contested for item in a.criteria):
+        raise ValueError("Both packets must address disputed criteria.")
+
+
+def validate_packet_contents(run: EvaluationRun, a: DisputePacket, b: DisputePacket) -> None:
+    """Check evidence and masking even for hypothetical development disputes."""
     if run.initial is None or run.initial[0].judgment is None or run.initial[1].judgment is None:
         raise ValueError("Both initial judgments must be committed and valid before revision.")
     initial_a = {item.criterion_id: item for item in run.initial[0].judgment.criteria}
     initial_b = {item.criterion_id: item for item in run.initial[1].judgment.criteria}
-    contested = {
-        cid for cid, item in initial_a.items()
-        if (item.mark, item.coverage) != (initial_b[cid].mark, initial_b[cid].coverage)
-    }
     packet_ids = [{item.criterion_id for item in packet.criteria} for packet in (a, b)]
-    if packet_ids[0] != packet_ids[1] or not packet_ids[0] <= contested:
-        raise ValueError("Both packets must address the same disputed criteria.")
+    if packet_ids[0] != packet_ids[1] or not packet_ids[0] <= initial_a.keys() & initial_b.keys():
+        raise ValueError("Both packets must address the same known criteria.")
 
     expected = (run.run_id, run.assessment_id, run.question_id, run.transcript_version, run.rubric_id, run.rubric_version)
     for packet, role, peer, attempts in (

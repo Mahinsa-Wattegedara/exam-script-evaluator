@@ -198,6 +198,14 @@ async def revise_evaluation(
             if current is not None and current.revision_packets == (packet_a, packet_b):
                 return current.summary()
         raise
+    outcomes = await run_revision_graph(run, evaluator, packet_a, packet_b)
+    return (await store.commit_revision(run_id, outcomes)).summary()
+
+
+async def run_revision_graph(
+    run: StoredRun, evaluator: Evaluator, packet_a: DisputePacket, packet_b: DisputePacket,
+) -> tuple[EvaluatorOutcome, EvaluatorOutcome]:
+    """Run one validated round. The caller controls whether it is persisted."""
     result = await grading_graph.ainvoke(
         {
             "request": run.request_snapshot,
@@ -207,4 +215,4 @@ async def revise_evaluation(
         },
         context=evaluator,
     )
-    return (await store.commit_revision(run_id, result["outcomes"])).summary()
+    return result["outcomes"]

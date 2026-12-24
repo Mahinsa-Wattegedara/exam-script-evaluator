@@ -35,6 +35,21 @@ export type EvaluationRun = {
 
 export type MarkIncrement = "0.5" | "1";
 
+export type SimulationItem = {
+  criterion_id: string;
+  peer_evidence_span_ids: string[];
+  peer_justification: string;
+  verification_question: string;
+};
+
+export async function simulateDispute(runId: string, forA: SimulationItem[], forB: SimulationItem[]) {
+  return readEvaluation(await fetch(`/api/evaluations?simulate=1&run_id=${encodeURIComponent(runId)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ for_a: forA, for_b: forB }),
+  }));
+}
+
 async function readEvaluation(response: Response): Promise<EvaluationRun> {
   const data = await response.json().catch(() => null);
   if (response.ok && data?.run_id) return data;

@@ -96,6 +96,7 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
       const q = d.assessment.questions.find(q => q.id === saved.questionId);
       if (!q) return;
       Object.assign(q, { number: saved.question.number, prompt: saved.question.prompt, maxMarks: saved.question.maxMarks });
+      if (d.assessment.pendingSchemeVersions) delete d.assessment.pendingSchemeVersions[saved.questionId];
       d.rubrics = d.rubrics.filter(r => r.questionId !== saved.questionId || (!r.approved && !replaceDraft) || (r.approved && r.rubricId && r.version !== saved.version));
       d.rubrics.push({
         questionId: saved.questionId, rubricId: saved.rubricId, version: saved.version,
@@ -121,15 +122,37 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
 
     importMarkingScheme: (items: ImportedQuestion[], options?: { replaceDrafts?: boolean; reviewId?: string }) => {
       const state = getState();
-      if (state.scripts.length || state.answers.length || state.rubrics.some((r) => r.approved)) {
+      const linked = state.scripts.length || state.answers.length || state.regions.length;
+      if ((linked && !state.assessment.pendingSchemeVersions) || state.rubrics.some((r) => r.approved)) {
         return { ok: false, error: "This assessment has uploaded student scripts or approved rubrics. Its questions cannot be replaced by an import." };
       }
       if (!options?.replaceDrafts && (state.rubrics.length || state.assessment.questions.some((q) => !isPlaceholderPrompt(q.prompt)))) {
         return { ok: false, error: "Review and confirm replacing the existing question and rubric drafts to import this scheme." };
       }
       if (!items.length) return { ok: false, error: "No questions were found to import." };
+      const questions = items.map(item => item.question);
+      if (new Set(questions.map(q => q.id)).size !== items.length ||
+          new Set(questions.map(q => q.number)).size !== items.length) {
+        return { ok: false, error: "Each question in the new scheme needs a unique number and ID." };
+      }
       mutate((d) => {
-        d.assessment.questions = items.map((item) => item.question);
+        if (linked) {
+          for (const answer of d.answers) {
+            const previous = answer.previousSchemeQuestion ??
+              d.assessment.questions.find(q => q.id === answer.questionId);
+            const next = questions.find(q => q.id === answer.questionId);
+            if (previous && next && previous.number === next.number && previous.prompt.trim() &&
+                previous.prompt.trim() === next.prompt.trim()) {
+              delete answer.previousSchemeQuestion;
+            } else {
+              answer.previousSchemeQuestion = previous ??
+                { id: answer.questionId, number: answer.questionId, prompt: "", maxMarks: 0 };
+            }
+          }
+          const versions = d.assessment.pendingSchemeVersions ??= {};
+          for (const q of questions) versions[q.id] ??= 0;
+        }
+        d.assessment.questions = questions;
         d.assessment.rubricReviewId = options?.reviewId;
         d.rubrics = items.map((item) => ({
           version: 1,
@@ -144,16 +167,37 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
       return { ok: true };
     },
 
+    confirmSchemeAnswer: (answerId: string) => mutate(d => {
+      const answer = d.answers.find(item => item.id === answerId);
+      if (!answer?.previousSchemeQuestion || !d.assessment.questions.some(q => q.id === answer.questionId)) return;
+      delete answer.previousSchemeQuestion;
+      audit(d, "MAP", `Confirmed existing answer ${answerId} belongs to ${answer.questionId} in the replacement scheme`);
+    }),
+
     resetMarkingScheme: (databaseArchived: boolean) => {
       const state = getState();
-      if (state.scripts.length || state.answers.length) {
-        return { ok: false, error: "This assessment has uploaded student work." };
+      if (state.scripts.length || state.answers.length || state.regions.length) {
+        mutate(d => {
+          // Keep the question identities and the version needed for optimistic approval.
+          const versions = d.assessment.pendingSchemeVersions ?? {};
+          for (const q of d.assessment.questions) {
+            versions[q.id] = Math.max(versions[q.id] ?? 0, ...d.rubrics
+              .filter(r => r.questionId === q.id && r.approved && r.rubricId).map(r => r.version));
+            delete q.rubricWarnings;
+          }
+          d.assessment.pendingSchemeVersions = versions;
+          delete d.assessment.rubricReviewId;
+          d.rubrics = [];
+          audit(d, "RESET_MARKING_SCHEME", "Cleared local scheme and kept student work and saved approval history");
+        });
+        return { ok: true };
       }
       if (state.rubrics.some(rubric => rubric.approved && rubric.rubricId) && !databaseArchived) {
         return { ok: false, error: "Archive the saved rubric versions before resetting the marking scheme." };
       }
       mutate(d => {
         d.assessment.questions = DEFAULT_QUESTIONS.map(question => ({ ...question }));
+        delete d.assessment.pendingSchemeVersions;
         delete d.assessment.rubricReviewId;
         d.rubrics = [];
         audit(d, "RESET_MARKING_SCHEME", "Reset the marking scheme for this assessment");
@@ -356,7 +400,8 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
       if (!result.ok) return result;
       try {
         const question = snapshot.assessment.questions.find(q => q.id === questionId)!;
-        const expectedVersion = Math.max(0, ...snapshot.rubrics.filter(r => r.questionId === questionId && r.approved && r.rubricId).map(r => r.version));
+        const expectedVersion = Math.max(snapshot.assessment.pendingSchemeVersions?.[questionId] ?? 0,
+          ...snapshot.rubrics.filter(r => r.questionId === questionId && r.approved && r.rubricId).map(r => r.version));
         const saved = await saveApprovedRubric(snapshot.assessment, question, criteria, modelAnswerText || "", subquestions || [], expectedVersion);
         receiveApproval(saved, true, modelAnswerImages);
         return { ok: true };

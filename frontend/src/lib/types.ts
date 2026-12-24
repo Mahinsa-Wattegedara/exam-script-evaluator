@@ -60,6 +60,7 @@ export type Assessment = {
   course: string;
   retentionDays: number;
   rubricReviewId?: string;
+  pendingSchemeVersions?: Record<string, number>;
   questions: Question[]; // input from assessment setup (owned by Module 2) - read-only here
 };
 
@@ -172,6 +173,7 @@ export type RoutingStatus =
 
 export type AnswerRecord = {
   id: string;
+  previousSchemeQuestion?: Question;
   scriptId: string;
   questionId: string;
   regionIds: string[];
