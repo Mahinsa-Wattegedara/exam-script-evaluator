@@ -1,0 +1,80 @@
+name: Module 3 checks
+
+on:
+  push:
+    branches:
+      - feature/Module3
+      - Dev
+
+  pull_request:
+    branches:
+      - Dev
+      - feature/Module3
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: module3-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-module3-tests:
+    name: Backend Module 3 tests
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Test dual evaluators
+        run: python -m unittest discover -s tests -p 'test_evaluators.py'
+
+      - name: Test discrepancy moderation
+        run: python -m unittest discover -s tests -p 'test_moderator.py'
+
+      - name: Test agent demo and ACL exchange
+        run: python -m unittest discover -s tests -p 'test_agent_demo.py'
+
+  frontend-module3-checks:
+    name: Frontend Module 3 checks
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run TypeScript checks
+        run: npm run typecheck
