@@ -131,6 +131,25 @@ test("protected proxy routes require ese_session_jwt cookie and forward Bearer t
       req: () => new Request("http://localhost/api/storage/purge-status", { method: "GET" }),
     },
     {
+      file: "app/api/storage/answers/route.ts",
+      method: "PUT",
+      req: () =>
+        new Request("http://localhost/api/storage/answers", {
+          method: "PUT",
+          body: JSON.stringify({
+            answerId: "ans-d0c9-q1",
+            assessmentId: "asm-mid-2026",
+            scriptId: "scr-my2q0snc594f",
+            scriptCode: "SCR-D0C9",
+            questionId: "q1",
+            transcriptVersion: 1,
+            approvedText: "Encapsulation bundles data and methods.",
+            ocrConfidence: "HIGH",
+            evidence: [{ span_id: "L1-S1", text: "Encapsulation bundles data and methods.", page_number: 1 }],
+          }),
+        }),
+    },
+    {
       file: "app/api/admin/teachers/route.ts",
       method: "GET",
       req: () => new Request("http://localhost/api/admin/teachers", { method: "GET" }),

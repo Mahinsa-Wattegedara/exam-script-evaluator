@@ -108,7 +108,154 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
     });
   }
 
-  return {
+  function latestApprovedVersion(a: AnswerRecord) {
+    return [...a.versions].reverse().find((x) => x.approvalStatus === "APPROVED");
+  }
+
+  function normalizeConfidence(v: AnswerRecord["versions"][number]): "HIGH" | "MEDIUM" | "LOW" | "UNKNOWN" {
+    if (!v.spans.length) return "HIGH";
+    const vals = v.spans.map((s) => {
+      if (typeof s.confidence === "number") {
+        if (s.confidence < 0.6) return "LOW";
+        if (s.confidence < 0.85) return "MEDIUM";
+        return "HIGH";
+      }
+      const c = String(s.confidence || "").toUpperCase();
+      if (c === "LOW" || c === "UNKNOWN" || c === "MEDIUM" || c === "HIGH") return c;
+      return "UNKNOWN";
+    });
+    if (vals.includes("LOW")) return "LOW";
+    if (vals.includes("UNKNOWN")) return "UNKNOWN";
+    if (vals.includes("MEDIUM")) return "MEDIUM";
+    return "HIGH";
+  }
+
+  async function syncApprovedAnswerToSupabase(answerId: string): Promise<{ ok: boolean; error?: string }> {
+    const st = getState();
+    const a = st.answers.find((x) => x.id === answerId);
+    if (!a || a.routingStatus === "MANUAL_MARKING" || a.routingStatus === "NOT_ATTEMPTED") {
+      return { ok: false, error: "Answer is not approved for AI evaluation." };
+    }
+    const v = latestApprovedVersion(a);
+    const sc = st.scripts.find((s) => s.id === a.scriptId);
+    if (!v || !sc) {
+      return { ok: false, error: "Approved transcript or script not found." };
+    }
+    const answerRegions = a.regionIds
+      .map((rid) => st.regions.find((r) => r.id === rid))
+      .filter((r): r is NonNullable<typeof r> => Boolean(r))
+      .sort((x, y) => x.sequenceOrder - y.sequenceOrder);
+    const fallbackImg = [...sc.images].sort((x, y) => x.pageNumber - y.pageNumber)[0];
+    const approvedText = versionText(v);
+    const evidence = v.spans
+      .filter((s) => s.text.trim().length > 0)
+      .map((s) => {
+        const r = st.regions.find((x) => x.id === s.regionId) ?? answerRegions[0];
+        const img = sc.images.find((i) => i.id === r?.imageId) ?? fallbackImg;
+        const pageNumber = Math.max(1, Math.min(10, img?.pageNumber ?? 1));
+        const rect = r?.bbox;
+        const bbox =
+          rect && rect.width > 0 && rect.height > 0
+            ? {
+                x: Math.max(0, Math.min(99.9, Number(rect.x.toFixed(2)))),
+                y: Math.max(0, Math.min(99.9, Number(rect.y.toFixed(2)))),
+                width: Math.max(0.1, Math.min(100, Number(rect.width.toFixed(2)))),
+                height: Math.max(0.1, Math.min(100, Number(rect.height.toFixed(2)))),
+              }
+            : undefined;
+        return {
+          span_id: s.id,
+          text: s.text.trim(),
+          page_number: pageNumber,
+          region_id: r?.id || s.regionId || `reg-${a.questionId}`,
+          ...(bbox ? { bbox } : {}),
+        };
+      });
+
+    try {
+      const res = await fetch("/api/storage/answers", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          answerId: a.id,
+          assessmentId: st.assessment.id,
+          scriptId: sc.id,
+          scriptCode: sc.pseudonymousCode,
+          questionId: a.questionId,
+          transcriptVersion: v.version,
+          approvedText,
+          blankConfirmed: Boolean(a.blankConfirmed),
+          ocrConfidence: normalizeConfidence(v),
+          evidence,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        answerId?: string;
+        storedQuestionId?: string;
+        error?: string;
+      } | null;
+
+      if (res.ok && data?.ok) {
+        mutate((d) => {
+          const targetAns = d.answers.find((x) => x.id === answerId);
+          if (!targetAns) return;
+          const targetV = targetAns.versions.find((x) => x.version === v.version);
+          if (!targetV) return;
+          targetV.storageSynced = true;
+          targetV.storageError = undefined;
+          targetV.storedQuestionId = data.storedQuestionId;
+          if (typeof data.answerId === "string" && data.answerId && data.answerId !== answerId) {
+            targetAns.id = data.answerId;
+            d.runs.forEach((run) => {
+              if (run.answerId === answerId) run.answerId = data.answerId!;
+            });
+          }
+          audit(
+            d,
+            "STORAGE_SYNC",
+            `Saved approved transcript ${code(d, targetAns.scriptId)} ${qnum(d, targetAns.questionId)} v${v.version} (${targetAns.id}) to Supabase`,
+          );
+        });
+        return { ok: true };
+      }
+
+      const error = data?.error || `Transcript save failed (${res.status})`;
+      mutate((d) => {
+        const targetV = d.answers.find((x) => x.id === answerId)?.versions.find((x) => x.version === v.version);
+        if (targetV) {
+          targetV.storageSynced = false;
+          targetV.storageError = error;
+        }
+      });
+      return { ok: false, error };
+    } catch {
+      const error = "Could not reach transcript storage service.";
+      mutate((d) => {
+        const targetV = d.answers.find((x) => x.id === answerId)?.versions.find((x) => x.version === v.version);
+        if (targetV) {
+          targetV.storageSynced = false;
+          targetV.storageError = error;
+        }
+      });
+      return { ok: false, error };
+    }
+  }
+
+  async function syncPendingApprovedTranscripts(): Promise<void> {
+    const pending = getState().answers.filter((a) => {
+      if (a.routingStatus !== "READY_FOR_AI") return false;
+      const v = latestApprovedVersion(a);
+      return Boolean(v && !v.storageSynced);
+    });
+    for (const ans of pending) {
+      await syncApprovedAnswerToSupabase(ans.id);
+    }
+  }
+
+  const actions = {
+    syncApprovedAnswerToSupabase,
+    syncPendingApprovedTranscripts,
     loadApprovedRubric: async (questionId: string) => {
       const saved = await loadApprovedRubric(getState().assessment.id, questionId);
       receiveApproval(saved, true);
@@ -941,7 +1088,7 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
         audit(d, "MANUAL", `${code(d, a.scriptId)} ${qnum(d, a.questionId)} routed to manual marking: ${reason}`);
       }),
 
-    approve: (answerId: string) =>
+    approve: (answerId: string) => {
       mutate((d) => {
         const a = answerById(d, answerId);
         const v = activeVersion(a);
@@ -951,6 +1098,8 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
         v.approvalStatus = "APPROVED";
         v.approvedAt = nowIso();
         v.approvedBy = `${ACTOR} (teacher)`;
+        v.storageSynced = false;
+        v.storageError = undefined;
         if (a.routingStatus !== "MANUAL_MARKING") a.routingStatus = "READY_FOR_AI";
         // M1-06: dependent evaluations / feedback bound to older versions become stale (never deleted).
         let staled = 0;
@@ -976,7 +1125,11 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
           });
         }
         audit(d, "APPROVE", `${code(d, a.scriptId)} ${qnum(d, a.questionId)}: approved transcript v${v.version}${staled ? `; ${staled} downstream run(s) marked stale, new evaluation run queued` : ""}`);
-      }),
+      });
+      if (typeof window !== "undefined") {
+        void actions.syncApprovedAnswerToSupabase(answerId);
+      }
+    },
 
     /** M1-06: editing an approved transcript creates a new pending version. */
     startNewVersion: (answerId: string, reason: string) =>
@@ -1218,6 +1371,7 @@ function makeActions(mutate: Ctx["mutate"], getState: () => State) {
       return result;
     },
   };
+  return actions;
 }
 
 function serialise(s: State): string {
@@ -1415,6 +1569,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     function onVisibility() {
       if (document.visibilityState === "visible") {
         checkRemotePurge();
+        if (user?.role === "TEACHER") {
+          void actionsRef.current?.syncPendingApprovedTranscripts();
+        }
       }
     }
     if (
@@ -1424,6 +1581,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       ref.current.runs.length > 0
     ) {
       checkRemotePurge();
+    }
+    if (user.role === "TEACHER") {
+      void actionsRef.current?.syncPendingApprovedTranscripts();
     }
     window.addEventListener("storage", onStorage);
     document.addEventListener("visibilitychange", onVisibility);

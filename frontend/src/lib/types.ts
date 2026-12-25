@@ -162,6 +162,9 @@ export type TranscriptVersion = {
   approvedAt?: string;
   approvedBy?: string;
   changeReason?: string;
+  storageSynced?: boolean;
+  storageError?: string;
+  storedQuestionId?: string;
 };
 
 export type RoutingStatus =

@@ -8,11 +8,13 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.schemas.auth import SessionUserSchema
 from app.schemas.script_storage import (
     PURGE_CONFIRMATION,
+    ApprovedAnswerUpsertRequest,
     MaskedImageUploadRequest,
     PurgeRequest,
     PurgeResponse,
     SignedUrlResponse,
     StorageSummaryResponse,
+    StoredApprovedAnswerResponse,
     StoredImageResponse,
 )
 from app.services.storage.script_storage import ScriptStorageRepository
@@ -76,6 +78,11 @@ async def delete_masked_page(script_code: SafeId, image_id: SafeId, user: Teache
 @router.get("/api/v1/module1/scripts/{script_code}/images/{image_id}/masked-url", response_model=SignedUrlResponse)
 async def masked_page_url(script_code: SafeId, image_id: SafeId, user: Teacher, repo: Repo):
     return await repo.signed_url(script_code, image_id, user.username)
+
+
+@router.put("/api/v1/module1/answers/{answer_id}/approved", response_model=StoredApprovedAnswerResponse)
+async def save_approved_answer(answer_id: SafeId, payload: ApprovedAnswerUpsertRequest, user: Teacher, repo: Repo):
+    return await repo.save_approved_answer(answer_id, user.username, payload)
 
 
 @router.get("/api/v1/module1/storage/purge-status", dependencies=[Depends(require_session)])

@@ -29,6 +29,44 @@ class StoredImageResponse(BaseModel):
     uploadedAt: Optional[str] = None
 
 
+class ApprovedEvidenceSpanPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    span_id: str = Field(min_length=1, max_length=120)
+    text: str = Field(min_length=1, max_length=4000)
+    page_number: int = Field(ge=1, le=10)
+    region_id: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    bbox: Optional[dict[str, float]] = None
+
+
+class ApprovedAnswerUpsertRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    assessmentId: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
+    scriptId: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
+    scriptCode: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
+    questionId: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
+    transcriptVersion: int = Field(ge=1, le=1000)
+    approvedText: str = Field(max_length=50_000)
+    blankConfirmed: bool = False
+    ocrConfidence: Literal["HIGH", "MEDIUM", "LOW", "UNKNOWN"] = "HIGH"
+    evidence: list[ApprovedEvidenceSpanPayload] = Field(default_factory=list, max_length=500)
+
+
+class StoredApprovedAnswerResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    answerId: str
+    scriptId: str
+    scriptCode: str
+    assessmentId: str
+    questionId: str
+    storedQuestionId: str
+    transcriptVersion: int
+    approvalStatus: Literal["APPROVED"]
+    scriptUploadStatus: Literal["EXTRACTED", "PROCESSED"]
+
+
 class SignedUrlResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

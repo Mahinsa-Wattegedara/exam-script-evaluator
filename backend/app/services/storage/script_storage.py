@@ -14,10 +14,12 @@ from fastapi import HTTPException
 from PIL import Image
 
 from app.schemas.script_storage import (
+    ApprovedAnswerUpsertRequest,
     MaskedImageUploadRequest,
     PurgeResponse,
     SignedUrlResponse,
     StorageSummaryResponse,
+    StoredApprovedAnswerResponse,
     StoredImageResponse,
 )
 from app.services.ocr.structured_extractor import _resolve_env_var
@@ -323,6 +325,212 @@ class ScriptStorageRepository:
         return StoredImageResponse(
             imageId=image_id, scriptCode=script_code, scriptId=persisted_script_id, objectPath=path,
             sizeBytes=len(raw), uploadedAt=row.get("uploaded_at"),
+        )
+
+    async def save_approved_answer(
+        self,
+        answer_id: str,
+        username: str,
+        payload: ApprovedAnswerUpsertRequest,
+    ) -> StoredApprovedAnswerResponse:
+        """
+        Persists a teacher-approved Module 1 transcript to public.answers and updates
+        public.scripts.upload_status to EXTRACTED (partial) or PROCESSED (all active
+        questions approved). Keeps the stored row compatible with Module 4's
+        SupabaseFeedbackSources reader.
+        """
+        if not payload.blankConfirmed and not payload.approvedText.strip():
+            raise HTTPException(422, "Approved transcript text cannot be empty unless confirmed blank.")
+
+        cleaned_spans: list[dict[str, object]] = []
+        seen_span_ids: set[str] = set()
+        for idx, span in enumerate(payload.evidence, start=1):
+            text = span.text.strip()
+            if not text:
+                continue
+            raw_id = span.span_id.strip() or f"L{idx}-S1"
+            span_id = raw_id
+            if span_id in seen_span_ids:
+                span_id = f"{raw_id}-{idx}"
+            seen_span_ids.add(span_id)
+            item: dict[str, object] = {
+                "span_id": span_id,
+                "text": text,
+                "page_number": span.page_number,
+            }
+            if span.region_id and span.region_id.strip():
+                item["region_id"] = span.region_id.strip()
+            if span.bbox is not None:
+                item["bbox"] = span.bbox
+            cleaned_spans.append(item)
+
+        if not payload.blankConfirmed and not cleaned_spans:
+            cleaned_spans.append({
+                "span_id": "L1-S1",
+                "text": payload.approvedText.strip(),
+                "page_number": 1,
+            })
+
+        owner_teacher_id = await self._verify_assessment_ownership(payload.assessmentId, username)
+        if owner_teacher_id is None:
+            raise HTTPException(409, "Approve the marking scheme for this assessment in Supabase before saving transcripts.")
+
+        await self._ensure_script_row(payload.scriptId, payload.assessmentId, payload.scriptCode, owner_teacher_id)
+
+        q_rows = (await self._call(
+            "GET",
+            self.rest + "/questions",
+            what="question lookup",
+            params={
+                "assessment_id": f"eq.{payload.assessmentId}",
+                "external_question_id": f"eq.{payload.questionId}",
+                "archived_at": "is.null",
+                "select": "question_id,external_question_id",
+            },
+        )).json()
+        if not (isinstance(q_rows, list) and q_rows):
+            q_rows = (await self._call(
+                "GET",
+                self.rest + "/questions",
+                what="question fallback lookup",
+                params={
+                    "assessment_id": f"eq.{payload.assessmentId}",
+                    "question_id": f"eq.{payload.questionId}",
+                    "archived_at": "is.null",
+                    "select": "question_id,external_question_id",
+                },
+            )).json()
+        if not (isinstance(q_rows, list) and q_rows and q_rows[0].get("question_id")):
+            raise HTTPException(
+                409,
+                f"Approve the rubric for question '{payload.questionId}' in Supabase before saving its transcript.",
+            )
+        stored_question_id = str(q_rows[0]["question_id"])
+
+        by_id_rows = (await self._call(
+            "GET",
+            self.rest + "/answers",
+            what="answer lookup",
+            params={
+                "answer_id": f"eq.{answer_id}",
+                "select": "answer_id,script_id,question_id",
+            },
+        )).json()
+        by_id = by_id_rows[0] if isinstance(by_id_rows, list) and by_id_rows else None
+        if by_id and (
+            by_id.get("script_id") != payload.scriptId or by_id.get("question_id") != stored_question_id
+        ):
+            raise HTTPException(409, "Answer ID already belongs to a different script or question.")
+
+        by_pair_rows = (await self._call(
+            "GET",
+            self.rest + "/answers",
+            what="answer pair lookup",
+            params={
+                "script_id": f"eq.{payload.scriptId}",
+                "question_id": f"eq.{stored_question_id}",
+                "select": "answer_id,script_id,question_id",
+            },
+        )).json()
+        by_pair = by_pair_rows[0] if isinstance(by_pair_rows, list) and by_pair_rows else None
+
+        answer_fields = {
+            "transcript_text": payload.approvedText,
+            "transcript_version": payload.transcriptVersion,
+            "ocr_confidence": payload.ocrConfidence,
+            "approval_status": "APPROVED",
+            "approved_by": owner_teacher_id,
+            "evidence_spans": cleaned_spans,
+            "review_flags": [],
+        }
+
+        if by_id:
+            await self._call(
+                "PATCH",
+                self.rest + "/answers",
+                what="answer update",
+                params={"answer_id": f"eq.{answer_id}"},
+                headers={"Prefer": "return=representation"},
+                json=answer_fields,
+            )
+            effective_answer_id = answer_id
+        elif by_pair:
+            existing_aid = str(by_pair["answer_id"])
+            await self._call(
+                "PATCH",
+                self.rest + "/answers",
+                what="answer pair update",
+                params={"answer_id": f"eq.{existing_aid}"},
+                headers={"Prefer": "return=representation"},
+                json=answer_fields,
+            )
+            effective_answer_id = existing_aid
+        else:
+            await self._call(
+                "POST",
+                self.rest + "/answers",
+                what="answer insert",
+                headers={"Prefer": "return=representation"},
+                json={
+                    "answer_id": answer_id,
+                    "script_id": payload.scriptId,
+                    "question_id": stored_question_id,
+                    **answer_fields,
+                },
+            )
+            effective_answer_id = answer_id
+
+        active_q_rows = (await self._call(
+            "GET",
+            self.rest + "/questions",
+            what="active questions lookup",
+            params={
+                "assessment_id": f"eq.{payload.assessmentId}",
+                "archived_at": "is.null",
+                "select": "question_id",
+            },
+        )).json()
+        approved_a_rows = (await self._call(
+            "GET",
+            self.rest + "/answers",
+            what="approved answers lookup",
+            params={
+                "script_id": f"eq.{payload.scriptId}",
+                "approval_status": "eq.APPROVED",
+                "select": "question_id",
+            },
+        )).json()
+        active_qids = {
+            str(r["question_id"])
+            for r in (active_q_rows if isinstance(active_q_rows, list) else [])
+            if isinstance(r, dict) and r.get("question_id")
+        }
+        approved_qids = {
+            str(r["question_id"])
+            for r in (approved_a_rows if isinstance(approved_a_rows, list) else [])
+            if isinstance(r, dict) and r.get("question_id")
+        }
+        script_status = "PROCESSED" if active_qids and active_qids.issubset(approved_qids) else "EXTRACTED"
+
+        await self._call(
+            "PATCH",
+            self.rest + "/scripts",
+            what="script status update",
+            params={"script_id": f"eq.{payload.scriptId}"},
+            headers={"Prefer": "return=minimal"},
+            json={"upload_status": script_status},
+        )
+
+        return StoredApprovedAnswerResponse(
+            answerId=effective_answer_id,
+            scriptId=payload.scriptId,
+            scriptCode=payload.scriptCode,
+            assessmentId=payload.assessmentId,
+            questionId=payload.questionId,
+            storedQuestionId=stored_question_id,
+            transcriptVersion=payload.transcriptVersion,
+            approvalStatus="APPROVED",
+            scriptUploadStatus=script_status,
         )
 
     async def delete_image(self, script_code: str, image_id: str, username: str) -> bool:

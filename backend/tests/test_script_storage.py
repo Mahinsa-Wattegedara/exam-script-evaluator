@@ -38,6 +38,9 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
         self.objects: dict[str, bytes] = {}
         self.index_rows: dict[str, dict] = {}
         self.scripts: dict[str, dict] = {}
+        self.questions: dict[str, dict] = {}
+        self.rubrics: dict[str, dict] = {}
+        self.answers: dict[str, dict] = {}
         self.purges: list[dict] = []
         self.assessments: dict[str, dict] = {}
         self.users: dict[str, dict] = {
@@ -166,11 +169,59 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
                     return httpx.Response(200, json=[])
                 self.scripts[row["script_id"]] = dict(row)
                 return httpx.Response(201, json=[dict(row)])
+            if request.method == "PATCH":
+                eq_id = request.url.params.get("script_id")
+                changes = json.loads(request.content)
+                if eq_id and eq_id.startswith("eq.") and eq_id[3:] in self.scripts:
+                    self.scripts[eq_id[3:]].update(changes)
+                    return httpx.Response(200, json=[dict(self.scripts[eq_id[3:]])])
+                return httpx.Response(200, json=[])
+        if path == "/rest/v1/questions" and request.method == "GET":
+            rows = list(self.questions.values())
+            for col in ("assessment_id", "external_question_id", "question_id"):
+                val = request.url.params.get(col)
+                if val and val.startswith("eq."):
+                    rows = [r for r in rows if r.get(col) == val[3:]]
+            if request.url.params.get("archived_at") == "is.null":
+                rows = [r for r in rows if r.get("archived_at") is None]
+            return httpx.Response(200, json=[dict(r) for r in rows])
+        if path == "/rest/v1/rubrics" and request.method == "GET":
+            rows = list(self.rubrics.values())
+            for col in ("question_id", "approval_status"):
+                val = request.url.params.get(col)
+                if val and val.startswith("eq."):
+                    rows = [r for r in rows if r.get(col) == val[3:]]
+            rows.sort(key=lambda r: r.get("version", 0), reverse=True)
+            if request.url.params.get("limit") == "1":
+                rows = rows[:1]
+            return httpx.Response(200, json=[dict(r) for r in rows])
+        if path == "/rest/v1/answers":
+            if request.method == "GET":
+                rows = list(self.answers.values())
+                for col in ("answer_id", "script_id", "question_id", "approval_status"):
+                    val = request.url.params.get(col)
+                    if val and val.startswith("eq."):
+                        rows = [r for r in rows if r.get(col) == val[3:]]
+                return httpx.Response(200, json=[dict(r) for r in rows])
+            if request.method == "POST":
+                row = json.loads(request.content)
+                self.answers[row["answer_id"]] = dict(row)
+                return httpx.Response(201, json=[dict(row)])
+            if request.method == "PATCH":
+                eq_id = request.url.params.get("answer_id")
+                changes = json.loads(request.content)
+                if eq_id and eq_id.startswith("eq.") and eq_id[3:] in self.answers:
+                    self.answers[eq_id[3:]].update(changes)
+                    return httpx.Response(200, json=[dict(self.answers[eq_id[3:]])])
+                return httpx.Response(200, json=[])
         if path == "/rest/v1/app_users" and request.method == "GET":
             eq_user = request.url.params.get("username")
+            eq_role = request.url.params.get("role")
             if eq_user and eq_user.startswith("eq."):
                 row = self.users.get(eq_user[3:])
-                if row and row.get("is_active", True):
+                if row and row.get("is_active", True) and (
+                    not (eq_role and eq_role.startswith("eq.")) or row.get("role", "TEACHER") == eq_role[3:]
+                ):
                     return httpx.Response(200, json=[dict(row)])
                 return httpx.Response(200, json=[])
             return httpx.Response(200, json=list(self.users.values()))
@@ -535,3 +586,153 @@ class ScriptStorageApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(res_diff_asm.status_code, 409)
         self.assertNotIn("img-p6", self.index_rows)
+
+    async def test_save_approved_answer_persists_to_supabase_and_satisfies_module4_reader(self):
+        from app.services.feedback.supabase_sources import SupabaseFeedbackSources
+
+        self.users["dr.silva"]["role"] = "TEACHER"
+        self.assessments["asm-mid-2026"] = {
+            "assessment_id": "asm-mid-2026",
+            "teacher_id": "uid-silva",
+        }
+        self.questions["m2q-q1"] = {
+            "question_id": "m2q-q1",
+            "assessment_id": "asm-mid-2026",
+            "external_question_id": "q1",
+            "archived_at": None,
+        }
+        self.questions["m2q-q2"] = {
+            "question_id": "m2q-q2",
+            "assessment_id": "asm-mid-2026",
+            "external_question_id": "q2",
+            "archived_at": None,
+        }
+        self.rubrics["rub-q1-v1"] = {
+            "rubric_id": "rub-q1-v1",
+            "question_id": "m2q-q1",
+            "version": 1,
+            "approval_status": "APPROVED",
+            "approved_snapshot": {"criteria": [{"id": "C1"}]},
+        }
+        self.scripts["scr-my2q0snc594f"] = {
+            "script_id": "scr-my2q0snc594f",
+            "assessment_id": "asm-mid-2026",
+            "uploaded_by": "uid-silva",
+            "pseudonym_code": "SCR-D0C9",
+            "upload_status": "PROCESSING",
+        }
+
+        payload = {
+            "assessmentId": "asm-mid-2026",
+            "scriptId": "scr-my2q0snc594f",
+            "scriptCode": "SCR-D0C9",
+            "questionId": "q1",
+            "transcriptVersion": 1,
+            "approvedText": "Encapsulation bundles data and methods inside a class.",
+            "blankConfirmed": False,
+            "ocrConfidence": "HIGH",
+            "evidence": [
+                {
+                    "span_id": "L1-S1",
+                    "text": "Encapsulation bundles data and methods inside a class.",
+                    "page_number": 1,
+                    "region_id": "reg-q1-p1",
+                    "bbox": {"x": 5, "y": 10, "width": 80, "height": 20},
+                }
+            ],
+        }
+
+        # 1. Saving Q1 inserts public.answers and advances script status PROCESSING -> EXTRACTED
+        res = await self.client.put(
+            "/api/v1/module1/answers/ans-d0c9-q1/approved",
+            json=payload,
+            headers=self.token("TEACHER", "dr.silva"),
+        )
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertEqual(body["answerId"], "ans-d0c9-q1")
+        self.assertEqual(body["storedQuestionId"], "m2q-q1")
+        self.assertEqual(body["scriptUploadStatus"], "EXTRACTED")
+        self.assertEqual(self.scripts["scr-my2q0snc594f"]["upload_status"], "EXTRACTED")
+        stored = self.answers["ans-d0c9-q1"]
+        self.assertEqual(stored["approval_status"], "APPROVED")
+        self.assertEqual(stored["approved_by"], "uid-silva")
+        self.assertEqual(stored["review_flags"], [])
+        self.assertEqual(stored["transcript_version"], 1)
+        self.assertEqual(stored["evidence_spans"][0]["span_id"], "L1-S1")
+
+        # 2. Directly prove Module 4's SupabaseFeedbackSources accepts the saved row!
+        async with httpx.AsyncClient(transport=self.transport) as reader_client:
+            sources = SupabaseFeedbackSources(
+                "https://storage.example",
+                "test-service-key",
+                http_client=reader_client,
+            )
+            scope = await sources.resolve_answer_scope(
+                assessment_id="asm-mid-2026",
+                question_id="q1",
+                answer_id="ans-d0c9-q1",
+                teacher_username="dr.silva",
+            )
+            self.assertIsNotNone(scope)
+            assert scope is not None
+            self.assertEqual(scope.script_code, "SCR-D0C9")
+            self.assertEqual(scope.rubric_id, "rub-q1-v1")
+            self.assertEqual(scope.transcript_version, 1)
+
+            transcript = await sources.read_approved_transcript(
+                scope,
+                teacher=SessionUserSchema(username="dr.silva", displayName="Dr. Silva", role="TEACHER"),
+            )
+            self.assertIsNotNone(transcript)
+            assert transcript is not None
+            self.assertEqual(transcript.text, payload["approvedText"])
+            self.assertEqual(transcript.evidence_spans[0].span_id, "L1-S1")
+            self.assertEqual(transcript.evidence_spans[0].region_id, "reg-q1-p1")
+            self.assertEqual(transcript.evidence_spans[0].page_number, 1)
+
+        # 3. M1-06 re-approval (v2) updates the existing row in place
+        res_v2 = await self.client.put(
+            "/api/v1/module1/answers/ans-d0c9-q1-alt/approved",
+            json={**payload, "transcriptVersion": 2, "approvedText": "Updated approved transcript v2."},
+            headers=self.token("TEACHER", "dr.silva"),
+        )
+        self.assertEqual(res_v2.status_code, 200, res_v2.text)
+        self.assertEqual(res_v2.json()["answerId"], "ans-d0c9-q1")
+        self.assertEqual(self.answers["ans-d0c9-q1"]["transcript_version"], 2)
+
+        # 4. Approving Q2 (last active question) advances script status EXTRACTED -> PROCESSED
+        res_q2 = await self.client.put(
+            "/api/v1/module1/answers/ans-d0c9-q2/approved",
+            json={**payload, "questionId": "q2"},
+            headers=self.token("TEACHER", "dr.silva"),
+        )
+        self.assertEqual(res_q2.status_code, 200, res_q2.text)
+        self.assertEqual(res_q2.json()["scriptUploadStatus"], "PROCESSED")
+        self.assertEqual(self.scripts["scr-my2q0snc594f"]["upload_status"], "PROCESSED")
+
+        # 5. Guardrails: cross-teacher 403, missing rubric/question 409, empty non-blank text 422
+        self.assertEqual(
+            (await self.client.put(
+                "/api/v1/module1/answers/ans-d0c9-q1/approved",
+                json=payload,
+                headers=self.token("TEACHER", "teacher.02"),
+            )).status_code,
+            403,
+        )
+        self.assertEqual(
+            (await self.client.put(
+                "/api/v1/module1/answers/ans-d0c9-q9/approved",
+                json={**payload, "questionId": "q9"},
+                headers=self.token("TEACHER", "dr.silva"),
+            )).status_code,
+            409,
+        )
+        self.assertEqual(
+            (await self.client.put(
+                "/api/v1/module1/answers/ans-d0c9-empty/approved",
+                json={**payload, "approvedText": "   ", "blankConfirmed": False},
+                headers=self.token("TEACHER", "dr.silva"),
+            )).status_code,
+            422,
+        )
